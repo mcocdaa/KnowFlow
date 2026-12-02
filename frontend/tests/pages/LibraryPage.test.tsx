@@ -128,7 +128,7 @@ describe('LibraryPage', () => {
     renderLibrary();
     await screen.findByText('部署手册');
 
-    await user.click(screen.getByTitle('2'));
+    await user.click(within(screen.getByTitle('2')).getByRole('button'));
 
     await waitFor(() => expect(api.searchItems).toHaveBeenLastCalledWith(expect.objectContaining({ page: 2 })));
   });
