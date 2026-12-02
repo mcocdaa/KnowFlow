@@ -1,12 +1,13 @@
 import asyncio
 import os
 from datetime import datetime
+from pathlib import Path
 
 from pymongo import AsyncMongoClient
 
-MONGODB_URL = "mongodb://localhost:27017"
-DB_NAME = "knowflow"
-UPLOADS_DIR = "/home/mcocdaa/AI_CODE/KnowFlow/backend/data/uploads"
+MONGODB_URL = os.environ.get("MONGODB_URL", "mongodb://localhost:27017")
+DB_NAME = os.environ.get("MONGODB_DB_NAME", "knowflow")
+UPLOADS_DIR = os.environ.get("KNOWFLOW_UPLOADS_DIR") or str(Path(__file__).resolve().parent / "data" / "uploads")
 
 os.makedirs(UPLOADS_DIR, exist_ok=True)
 

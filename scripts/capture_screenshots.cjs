@@ -1,21 +1,29 @@
+const fs = require('fs');
 const { chromium } = require('playwright');
 const path = require('path');
 
-const ARTIFACT_DIR = '/home/mcocdaa/.gemini/antigravity-cli/brain/65c15d10-a1b9-421a-8d05-1807327fe26d';
+const ARTIFACT_DIR =
+  process.env.KNOWFLOW_ARTIFACT_DIR ||
+  process.env.ARTIFACT_DIR ||
+  path.resolve(__dirname, '..', 'artifacts', 'screenshots');
+const BASE_URL = process.env.KNOWFLOW_URL || 'http://localhost:5177/';
+const EXECUTABLE_PATH = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || process.env.CHROME_EXECUTABLE_PATH;
 
 async function capture() {
-  const browser = await chromium.launch({
-    headless: true,
-    executablePath: '/home/mcocdaa/.cache/ms-playwright/chromium-1243/chrome-linux64/chrome',
-  });
+  fs.mkdirSync(ARTIFACT_DIR, { recursive: true });
+  const launchOptions = { headless: true };
+  if (EXECUTABLE_PATH) {
+    launchOptions.executablePath = EXECUTABLE_PATH;
+  }
+  const browser = await chromium.launch(launchOptions);
   const context = await browser.newContext({
     viewport: { width: 1600, height: 950 },
     deviceScaleFactor: 1,
   });
 
   const page = await context.newPage();
-  console.log('Navigating to http://localhost:5177/ ...');
-  await page.goto('http://localhost:5177/', { waitUntil: 'networkidle' });
+  console.log(`Navigating to ${BASE_URL} ...`);
+  await page.goto(BASE_URL, { waitUntil: 'networkidle' });
 
   // 1. Wait for categories and items to load
   await page.waitForSelector('text=全部知识', { timeout: 15000 });
