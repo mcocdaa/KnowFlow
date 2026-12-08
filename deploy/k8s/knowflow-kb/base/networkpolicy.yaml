@@ -1,0 +1,54 @@
+apiVersion: networking.k8s.io/v1
+kind: NetworkPolicy
+metadata:
+  name: knowflow-kb-netpol
+  namespace: knowflow
+  labels:
+    app.kubernetes.io/name: knowflow-kb
+    app.kubernetes.io/component: rag-server
+    app.kubernetes.io/part-of: knowflow-kb
+spec:
+  podSelector:
+    matchLabels:
+      app.kubernetes.io/name: knowflow-kb
+      app.kubernetes.io/component: rag-server
+  policyTypes:
+    - Ingress
+    - Egress
+  ingress:
+    # Allow TCP 8080 from pods within the knowflow namespace and from consumer
+    # namespaces explicitly labeled with `knowflow.io/kb-access=allowed`.
+    # Example: kubectl label namespace <consumer-ns> knowflow.io/kb-access=allowed
+    - from:
+        - podSelector: {}
+        - namespaceSelector:
+            matchLabels:
+              knowflow.io/kb-access: allowed
+      ports:
+        - protocol: TCP
+          port: 8080
+  egress:
+    # Cluster DNS resolution (CoreDNS / NodeLocal DNSCache).
+    - ports:
+        - protocol: UDP
+          port: 53
+        - protocol: TCP
+          port: 53
+    # In-cluster HTTP / OpenAI-compatible embedding / gateway Services.
+    - to:
+        - namespaceSelector: {}
+      ports:
+        - protocol: TCP
+          port: 80
+        - protocol: TCP
+          port: 443
+        - protocol: TCP
+          port: 3000
+        - protocol: TCP
+          port: 8000
+        - protocol: TCP
+          port: 8080
+    # External HTTPS for optional remote S3 / model mirror sync (tightened in air-gapped overlays).
+    - ports:
+        - protocol: TCP
+          port: 443

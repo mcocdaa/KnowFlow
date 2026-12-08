@@ -109,6 +109,8 @@ curl -s -X POST http://localhost:3002/api/v1/ai/search \
 KnowFlow/
 ├── backend/          # FastAPI 后端（api/v1、managers、插件加载器、pytest 测试集）
 ├── frontend/         # React 19 + TypeScript + Vite + Ant Design 前端（Web 与 Electron）
+├── kb/               # 独立解耦的无头不可变快照混合 RAG 服务（`knowflow_kb`）
+├── deploy/           # Kubernetes 高可用 Kustomize 基础配置与存储覆盖层（`deploy/k8s/knowflow-kb/`）
 ├── plugins/          # 热插拔扩展插件目录（rating、knowflow_openclaw）
 ├── docker/           # 分层 Docker Compose 编排配置
 ├── compose.yaml      # 一键启动 Docker Compose 入口
@@ -121,6 +123,7 @@ KnowFlow/
 ```bash
 cd backend && uv run --frozen pytest -q
 cd frontend && npm run lint && npx vitest run && npm run build
+ruff check kb/ && ruff format --check kb/ && pytest kb/tests -q
 ```
 
 ## 📄 开源协议

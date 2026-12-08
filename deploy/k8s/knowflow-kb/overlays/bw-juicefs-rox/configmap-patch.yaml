@@ -1,0 +1,12 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: knowflow-kb-config
+  namespace: knowflow
+data:
+  KNOWFLOW_KB_ADAPTERS: "knowflow_kb.adapters.two_tier_kb"
+  KNOWFLOW_KB_LOCAL_FILES_ONLY: "true"
+  KNOWFLOW_KB_EMBEDDING_CACHE_DIR: "/data/kb/models"
+  FASTEMBED_CACHE_PATH: "/data/kb/models"
+  HF_HOME: "/data/kb/models"
+  HF_HUB_OFFLINE: "1"

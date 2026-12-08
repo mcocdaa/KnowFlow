@@ -1,0 +1,19 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: knowflow-rag
+  namespace: knowflow
+  labels:
+    app.kubernetes.io/name: knowflow-kb
+    app.kubernetes.io/component: rag-server
+    app.kubernetes.io/part-of: knowflow-kb
+spec:
+  type: ClusterIP
+  selector:
+    app.kubernetes.io/name: knowflow-kb
+    app.kubernetes.io/component: rag-server
+  ports:
+    - name: http
+      port: 8080
+      targetPort: http
+      protocol: TCP

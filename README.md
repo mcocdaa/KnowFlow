@@ -109,6 +109,8 @@ curl -s -X POST http://localhost:3002/api/v1/ai/search \
 KnowFlow/
 ├── backend/          # FastAPI backend (api/v1, managers, plugin loader, pytest suite)
 ├── frontend/         # React 19 + TypeScript + Vite + Ant Design (Web & Electron)
+├── kb/               # Standalone headless immutable-snapshot hybrid RAG service (`knowflow_kb`)
+├── deploy/           # Kubernetes HA Kustomize base & storage overlays (`deploy/k8s/knowflow-kb/`)
 ├── plugins/          # Hot-pluggable extensions (rating, knowflow_openclaw)
 ├── docker/           # Layered Docker Compose definitions
 ├── compose.yaml      # One-command Docker Compose entry point
@@ -121,6 +123,7 @@ KnowFlow/
 ```bash
 cd backend && uv run --frozen pytest -q
 cd frontend && npm run lint && npx vitest run && npm run build
+ruff check kb/ && ruff format --check kb/ && pytest kb/tests -q
 ```
 
 ## 📄 License

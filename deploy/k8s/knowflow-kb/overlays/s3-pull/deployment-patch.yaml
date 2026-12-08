@@ -1,0 +1,40 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: knowflow-kb
+  namespace: knowflow
+spec:
+  template:
+    spec:
+      containers:
+        - name: knowflow-kb
+          volumeMounts:
+            - name: kb-snapshots
+              mountPath: /data/kb/snapshots
+              readOnly: false
+            - name: knowflow-api-token
+              mountPath: /run/secrets/knowflow
+              readOnly: true
+            - name: knowflow-s3-credentials
+              mountPath: /run/secrets/knowflow-s3
+              readOnly: true
+      volumes:
+        - name: kb-snapshots
+          emptyDir:
+            sizeLimit: 4Gi
+        - name: knowflow-api-token
+          secret:
+            secretName: knowflow-kb-secrets
+            defaultMode: 256
+            items:
+              - key: api-token
+                path: api-token
+        - name: knowflow-s3-credentials
+          secret:
+            secretName: knowflow-kb-s3-secrets
+            defaultMode: 256
+            items:
+              - key: access-key
+                path: access-key
+              - key: secret-key
+                path: secret-key
