@@ -1,0 +1,17 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: knowflow-kb-config
+  namespace: knowflow
+data:
+  KNOWFLOW_KB_HOST: "0.0.0.0"
+  KNOWFLOW_KB_PORT: "8080"
+  KNOWFLOW_KB_SNAPSHOT_ROOT: "/data/kb/snapshots"
+  KNOWFLOW_KB_POLL_INTERVAL: "2.0"
+  KNOWFLOW_KB_EMBEDDER: "fastembed"
+  KNOWFLOW_KB_EMBEDDING_MODEL: "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2"
+  KNOWFLOW_KB_EMBEDDING_THREADS: "2"
+  KNOWFLOW_KB_ADAPTERS: ""
+  FASTEMBED_CACHE_PATH: "/var/cache/knowflow/fastembed"
+  HF_HOME: "/var/cache/knowflow/huggingface"
+  TMPDIR: "/tmp"

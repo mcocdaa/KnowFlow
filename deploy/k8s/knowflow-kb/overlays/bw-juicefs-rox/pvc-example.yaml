@@ -1,0 +1,82 @@
+# Example JuiceFS ReadOnlyMany (ROX) PVC definitions for the bw-juicefs-rox overlay.
+#
+# NOTE: This file is intentionally NOT included in kustomization.yaml so storage
+# provisioning remains explicitly owned by cluster operators. Review volume handles,
+# subPaths, and storage capacities before applying in your cluster.
+#
+# Pattern A (Dynamic RWX PVC bound to StorageClass `juicefs-rwx`, mounted `readOnly: true`
+# by serving pods and written by offline publish jobs):
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: knowflow-kb-snapshots
+  namespace: knowflow
+spec:
+  accessModes:
+    - ReadOnlyMany
+  storageClassName: juicefs-rwx
+  resources:
+    requests:
+      storage: 50Gi
+---
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: knowflow-kb-models
+  namespace: knowflow
+spec:
+  accessModes:
+    - ReadOnlyMany
+  storageClassName: juicefs-rwx
+  resources:
+    requests:
+      storage: 20Gi
+
+# Pattern B (Optional static cross-namespace ROX PV backed by a JuiceFS subPath):
+# ---
+# apiVersion: v1
+# kind: PersistentVolume
+# metadata:
+#   name: knowflow-kb-snapshots-rox-pv
+# spec:
+#   capacity:
+#     storage: 50Gi
+#   accessModes:
+#     - ReadOnlyMany
+#   persistentVolumeReclaimPolicy: Retain
+#   storageClassName: juicefs-rwx
+#   mountOptions:
+#     - ro
+#   csi:
+#     driver: csi.juicefs.com
+#     volumeHandle: knowflow-kb-snapshots-rox
+#     readOnly: true
+#     nodePublishSecretRef:
+#       name: juicefs-secret
+#       namespace: juicefs-csi
+#     volumeAttributes:
+#       subPath: knowflow-kb/snapshots
+# ---
+# apiVersion: v1
+# kind: PersistentVolume
+# metadata:
+#   name: knowflow-kb-models-rox-pv
+# spec:
+#   capacity:
+#     storage: 20Gi
+#   accessModes:
+#     - ReadOnlyMany
+#   persistentVolumeReclaimPolicy: Retain
+#   storageClassName: juicefs-rwx
+#   mountOptions:
+#     - ro
+#   csi:
+#     driver: csi.juicefs.com
+#     volumeHandle: knowflow-kb-models-rox
+#     readOnly: true
+#     nodePublishSecretRef:
+#       name: juicefs-secret
+#       namespace: juicefs-csi
+#     volumeAttributes:
+#       subPath: knowflow-kb/models

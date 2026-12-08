@@ -1,0 +1,15 @@
+apiVersion: policy/v1
+kind: PodDisruptionBudget
+metadata:
+  name: knowflow-kb-pdb
+  namespace: knowflow
+  labels:
+    app.kubernetes.io/name: knowflow-kb
+    app.kubernetes.io/component: rag-server
+    app.kubernetes.io/part-of: knowflow-kb
+spec:
+  minAvailable: 1
+  selector:
+    matchLabels:
+      app.kubernetes.io/name: knowflow-kb
+      app.kubernetes.io/component: rag-server

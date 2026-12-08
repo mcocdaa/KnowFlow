@@ -1,0 +1,23 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: knowflow-kb-config
+  namespace: knowflow
+data:
+  KNOWFLOW_KB_ADAPTERS: "knowflow_kb.adapters.two_tier_kb"
+  KNOWFLOW_KB_SNAPSHOT_ROOT: "/data/kb/snapshots"
+  KNOWFLOW_KB_MAX_CACHED_REVISIONS: "2"
+  KNOWFLOW_KB_S3_ENDPOINT: "http://seaweedfs-s3.seaweedfs.svc.cluster.local:8333"
+  KNOWFLOW_KB_S3_BUCKET: "datasets"
+  KNOWFLOW_KB_S3_PREFIX: "knowflow-kb"
+  KNOWFLOW_KB_S3_REGION: "us-east-1"
+  KNOWFLOW_KB_API_TOKEN_FILE: "/run/secrets/knowflow/api-token"
+  KNOWFLOW_KB_S3_ACCESS_KEY_FILE: "/run/secrets/knowflow-s3/access-key"
+  KNOWFLOW_KB_S3_SECRET_KEY_FILE: "/run/secrets/knowflow-s3/secret-key"
+  # Mirror endpoint for clusters where huggingface.co is unreachable.
+  # For fully air-gapped clusters without mirror egress, mount a pre-populated
+  # ROX model cache PVC or init-sync volume at /data/kb/models and set:
+  #   KNOWFLOW_KB_LOCAL_FILES_ONLY: "true"
+  #   KNOWFLOW_KB_EMBEDDING_CACHE_DIR: "/data/kb/models"
+  #   HF_HUB_OFFLINE: "1"
+  HF_ENDPOINT: "https://hf-mirror.com"

@@ -1,0 +1,8 @@
+{"id":"heldout-001","prompt":"Implement a thread-safe LRU cache with per-entry TTL expiration in pure Python using OrderedDict and monotonic timestamps, returning eviction statistics on each put operation."}
+{"id":"heldout-002","instruction":"Given a directed acyclic graph of build targets with weighted execution durations, compute the critical path length and list all bottleneck nodes whose delay increases total makespan."}
+{"id":"heldout-003","question":"设计一个分布式令牌桶限流器，支持突发流量平滑、多租户独立配额以及滑动窗口降级策略，并给出边界条件下的时间复杂度分析。"}
+{"id":"heldout-004","text":"Refactor the invoice tax calculator to support multi-jurisdiction compound VAT rules, banker's rounding to two decimal places via Decimal, and deterministic audit trail generation."}
+{"id":"heldout-005","problem":"请实现一个流式 CSV 解析器，能够正确处理包含转义双引号、嵌入换行符和 UTF-8 BOM 头的超大文件，同时保持常数级别内存占用。"}
+{"id":"heldout-006","prompt":"Write a minimal bipartite graph maximum matching solver using the Hopcroft-Karp algorithm and prove why its running time is O(E sqrt(V)) on sparse job-assignment instances."}
+{"id":"heldout-007","instruction":"Diagnose and repair the calendar recurrence engine so monthly rules scheduled on the 31st degrade cleanly to the last day of shorter months across leap years and DST transitions."}
+{"id":"heldout-008","question":"构造一个基于跳表（Skip List）的并发有序键值索引，支持范围扫描、快照一致性读与自动层级晋升概率调优。"}

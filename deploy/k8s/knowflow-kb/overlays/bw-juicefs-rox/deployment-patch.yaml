@@ -1,0 +1,29 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: knowflow-kb
+  namespace: knowflow
+spec:
+  template:
+    spec:
+      imagePullSecrets:
+        - name: harbor-credentials
+      containers:
+        - name: knowflow-kb
+          volumeMounts:
+            - name: kb-snapshots
+              mountPath: /data/kb/snapshots
+              readOnly: true
+            - name: kb-models
+              mountPath: /data/kb/models
+              readOnly: true
+      volumes:
+        - name: kb-snapshots
+          emptyDir: null
+          persistentVolumeClaim:
+            claimName: knowflow-kb-snapshots
+            readOnly: true
+        - name: kb-models
+          persistentVolumeClaim:
+            claimName: knowflow-kb-models
+            readOnly: true
