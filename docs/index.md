@@ -31,6 +31,7 @@
 | 文档 | 说明 |
 |------|------|
 | [架构设计](./architecture.md) | 技术选型、模块划分、数据流 |
+| [独立检索服务](./design/index.md) | 多来源导入、快照管理和外部检索契约 |
 | [Key 系统设计](./key-system-design.md) | 动态属性系统 |
 | [插件系统设计](./plugin-system-design.md) | 插件开发指南 |
 
