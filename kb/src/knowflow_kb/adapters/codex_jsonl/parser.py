@@ -10,7 +10,7 @@ import logging
 import re
 from collections.abc import Iterator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, TextIO
 
@@ -30,11 +30,10 @@ DEFAULT_KIND = "codex_walkthrough"
 DEFAULT_ROLE_NOTE_KEY = "default"
 DEFAULT_MIN_EPISODE_CHARS = 40
 MAX_TITLE_CHARS = 120
-MAX_FIELD_CHARS = 600
-MAX_TRACE_CHARS = 1800
-MAX_TOOL_SNIPPETS = 6
+MAX_FIELD_CHARS = 200
+MAX_TRACE_CHARS = 1200
 MAX_TAGS = 8
-ID_HASH_HEX_LENGTH = 12
+ID_HASH_HEX_LENGTH = 16
 
 # Top-level rollout record types explicitly stripped to prevent environment/session leakage.
 DROPPED_RECORD_TYPES: frozenset[str] = frozenset(
@@ -43,7 +42,6 @@ DROPPED_RECORD_TYPES: frozenset[str] = frozenset(
         "turn_context",
         "world_state",
         "token_usage_record",
-        "event_msg",
         "compacted",
         "inter_agent_communication_metadata",
     }
@@ -53,8 +51,10 @@ SUPPORTED_EXTENSIONS: tuple[str, ...] = (".jsonl", ".jsonl.gz", ".jsonl.zst")
 
 # Strip injected Codex system/environment preamble wrappers from user/assistant messages.
 _PREAMBLE_BLOCK_RE = re.compile(
-    r"<(?P<tag>INSTRUCTIONS|environment_context|ADDITIONAL_METADATA)\b[^>]*>[\s\S]*?</(?P=tag)>",
-    re.IGNORECASE,
+    r"^# AGENTS\.md instructions for [^\n]*|"
+    r"<(?P<tag>INSTRUCTIONS|environment_context|ADDITIONAL_METADATA|turn_aborted|"
+    r"subagent_notification|system_reminder|skill)\b[^>]*>[\s\S]*?(?:</(?P=tag)>|\Z)",
+    re.IGNORECASE | re.MULTILINE,
 )
 
 _ERROR_SIGNAL_RE = re.compile(
@@ -109,13 +109,12 @@ _SUPPORTED_SOURCE_OPTIONS: frozenset[str] = frozenset(
 
 @dataclass(frozen=True, slots=True)
 class ParsedTurn:
-    """Normalized turn extracted from a ``response_item`` record."""
+    """Visible dialogue or a bounded tool signal, located by physical JSONL line."""
 
     kind: str
     role: str
     text: str
-    tool_name: str = ""
-    call_id: str = ""
+    line_number: int = 0
 
 
 def _truncate(text: str, limit: int) -> str:
@@ -134,6 +133,8 @@ def _extract_content_text(raw_content: Any) -> str:
     if isinstance(raw_content, str):
         return raw_content.strip()
     if isinstance(raw_content, Mapping):
+        if raw_content.get("type", "text") not in ("text", "input_text", "output_text"):
+            return ""
         return raw_content["text"].strip() if isinstance(raw_content.get("text"), str) else ""
     if isinstance(raw_content, list):
         return "\n".join(text for block in raw_content if (text := _extract_content_text(block)))
@@ -178,71 +179,104 @@ def _parse_response_item(payload: Mapping[str, Any]) -> ParsedTurn | None:
         text = _strip_preamble_wrappers(_extract_content_text(payload.get("content")))
         return ParsedTurn("message", role, text) if text else None
 
-    if item_type == "agent_message":
+    if item_type == "agent_message" and payload.get("author", "assistant") == "assistant":
         text = _strip_preamble_wrappers(_extract_content_text(payload.get("content")))
-        author = str(payload.get("author") or "assistant")
-        return ParsedTurn("agent_message", author, text) if text else None
+        return ParsedTurn("message", "assistant", text) if text else None
 
+    # Tool arguments and arbitrary stdout can include private files or credentials.
+    # Retain only the occurrence of a call and recognized diagnostic tokens.
     if item_type in ("custom_tool_call", "function_call"):
-        name = str(payload.get("name") or "tool")
-        raw = payload.get("input") if item_type == "custom_tool_call" else payload.get("arguments")
-        text = (
-            json.dumps(raw, ensure_ascii=False)
-            if isinstance(raw, (dict, list))
-            else ("" if raw is None else str(raw).strip())
-        )
-        return ParsedTurn("tool_call", "assistant", text, name, str(payload.get("call_id") or ""))
-
+        return ParsedTurn("tool_call", "assistant", "")
     if item_type in ("custom_tool_call_output", "function_call_output"):
-        text = _extract_content_text(payload.get("output"))
-        cid = str(payload.get("call_id") or "")
-        return ParsedTurn("tool_output", "tool", text, "", cid) if text else None
-
+        output = _extract_content_text(payload.get("output"))
+        signals = [
+            m[0] for pat in (_ERROR_SIGNAL_RE, _VERIFY_SIGNAL_RE) if (m := pat.search(output))
+        ]
+        return ParsedTurn("tool_output", "tool", "\n".join(signals))
     return None
 
 
 def parse_rollout_turns(lines: Sequence[str] | Iterator[str]) -> list[ParsedTurn]:
-    """Parse raw JSONL lines into turns while stripping session, context, and preamble blocks."""
+    """Read the visible dialogue, collapsing mirrored event/response messages."""
     turns: list[ParsedTurn] = []
-    for raw_line in lines:
-        if not (stripped := raw_line.strip()):
-            continue
+    last_message: tuple[str, str] | None = None
+    for number, line in enumerate(lines, 1):
         try:
-            record = json.loads(stripped)
+            record = json.loads(line)
         except json.JSONDecodeError:
-            logger.debug("Skipping malformed JSONL line in rollout stream")
+            logger.debug("Skipping malformed rollout line %d", number)
             continue
         if not isinstance(record, Mapping):
             continue
-        rec_type = str(record.get("type") or "")
+        rec_type = record.get("type")
         payload = record.get("payload")
-        if (
-            rec_type in DROPPED_RECORD_TYPES
-            or rec_type != "response_item"
-            or not isinstance(payload, Mapping)
-        ):
+        if rec_type == "session_meta":
+            if turns:
+                turns.append(ParsedTurn("boundary", "", "", line_number=number))
+            last_message = None
             continue
-        if (turn := _parse_response_item(payload)) is not None:
-            turns.append(turn)
+        if not isinstance(payload, Mapping):
+            continue
+        if rec_type == "response_item":
+            turn = _parse_response_item(payload)
+        elif rec_type == "event_msg" and payload.get("type") in ("user_message", "agent_message"):
+            role = "user" if payload["type"] == "user_message" else "assistant"
+            text = _strip_preamble_wrappers(_extract_content_text(payload.get("message")))
+            turn = ParsedTurn("message", role, text) if text else None
+        else:
+            continue
+        if turn is None:
+            continue
+        if turn.kind == "message":
+            key = (turn.role, turn.text)
+            if key == last_message:
+                continue
+            last_message = key
+        turns.append(replace(turn, line_number=number))
     return turns
 
 
 def segment_episodes(turns: Sequence[ParsedTurn]) -> list[list[ParsedTurn]]:
-    """Split a flat turn stream into coherent troubleshooting episodes."""
+    """Keep consecutive user clarifications together, stopping at the next exchange."""
     episodes: list[list[ParsedTurn]] = []
     current: list[ParsedTurn] = []
     seen_assistant = False
     for turn in turns:
-        if turn.kind == "message" and turn.role == "user" and current and seen_assistant:
-            episodes.append(current)
-            current, seen_assistant = [turn], False
-            continue
-        current.append(turn)
-        if turn.kind in ("message", "agent_message") and turn.role != "user":
-            seen_assistant = True
+        if turn.kind == "boundary" or (turn.role == "user" and seen_assistant):
+            if current:
+                episodes.append(current)
+            current, seen_assistant = [], False
+        if turn.kind != "boundary":
+            current.append(turn)
+            seen_assistant |= turn.kind == "message" and turn.role == "assistant"
     if current:
         episodes.append(current)
     return episodes
+
+
+def _chunks(messages: Sequence[ParsedTurn]) -> Iterator[list[ParsedTurn]]:
+    """Bound each read without silently dropping the tail of a large message."""
+    chunk: list[ParsedTurn] = []
+    size = 0
+    for message in messages:
+        remaining = message.text
+        prefix_len = len(message.role) + 3
+        while remaining:
+            room = MAX_TRACE_CHARS - size - prefix_len
+            if chunk and room < min(len(remaining), MAX_FIELD_CHARS):
+                yield chunk
+                chunk, size = [], 0
+                continue
+            end = min(room, len(remaining))
+            if end < len(remaining):
+                split = max(remaining.rfind(c, end // 2, end) for c in ("\n", "。", " "))
+                if split >= 0:
+                    end = split + 1
+            chunk.append(replace(message, text=remaining[:end]))
+            size += prefix_len + end + 1
+            remaining = remaining[end:]
+    if chunk:
+        yield chunk
 
 
 def _match_domains(combined_text: str) -> tuple[str, ...]:
@@ -251,140 +285,99 @@ def _match_domains(combined_text: str) -> tuple[str, ...]:
     return tuple(d for d, kws in _DOMAIN_KEYWORDS if any(kw in lower for kw in kws))[:4]
 
 
-def _pick_matching_line(texts: Sequence[str], pattern: re.Pattern[str]) -> str:
-    """Return the first compact line matching ``pattern``, or an empty string."""
-    for block in texts:
-        for line in block.splitlines():
-            clean = line.strip()
-            if clean and pattern.search(clean):
-                return _truncate(clean, MAX_FIELD_CHARS)
-    return ""
-
-
-def _has_technical_signal(
-    turns: Sequence[ParsedTurn],
-    matched_domains: Sequence[str],
-    error_sig: str,
-    verify_sig: str,
-    root_cause: str,
-) -> bool:
-    """Return True when an episode contains real diagnostic, tool, error, or root-cause signal."""
-    if any(turn.kind in ("tool_call", "tool_output") for turn in turns):
-        return True
-    if error_sig:
-        return True
-    return bool(root_cause and (verify_sig or matched_domains))
-
-
-def _build_draft_document(
+def _documents_for_episode(
     turns: Sequence[ParsedTurn],
     *,
+    source_id: str,
     default_kind: str,
     role_note_key: str,
     sanitizer: TextSanitizer,
-    require_technical_signal: bool = True,
-) -> tuple[Document, str] | None:
-    """Deterministically build a generic two-tier ``Document`` from one episode."""
-    clean_turns = [(t, sanitizer.sanitize_text(t.text)) for t in turns]
-    user_texts = [txt for t, txt in clean_turns if t.kind == "message" and t.role == "user"]
-    asst_texts = [
-        txt for t, txt in clean_turns if t.kind in ("message", "agent_message") and t.role != "user"
+    min_episode_chars: int,
+    require_technical_signal: bool,
+) -> Iterator[Document]:
+    """Index sanitized excerpts while retaining the original spoken turns for lookup."""
+    messages = [
+        replace(t, text=sanitizer.sanitize_text(t.text)) for t in turns if t.kind == "message"
     ]
-    tool_calls = [
-        f"{t.tool_name}({_truncate(txt, 120)})" for t, txt in clean_turns if t.kind == "tool_call"
-    ]
-    tool_outputs = [txt for t, txt in clean_turns if t.kind == "tool_output"]
-    if not (user_texts or asst_texts or tool_outputs):
-        return None
-
-    episode_text = "\n".join(f"[{t.kind}:{t.tool_name or t.role}] {txt}" for t, txt in clean_turns)
-    error_sig = _pick_matching_line([*tool_outputs, *user_texts], _ERROR_SIGNAL_RE)
-    verify_sig = _pick_matching_line(
-        [*reversed(tool_outputs), *reversed(asst_texts)], _VERIFY_SIGNAL_RE
-    )
-    root_cause = _pick_matching_line(asst_texts, _ROOT_CAUSE_RE)
-    matched_domains = _match_domains(episode_text)
-
-    if require_technical_signal and not _has_technical_signal(
-        turns, matched_domains, error_sig, verify_sig, root_cause
+    if not messages or sum(len(t.text) for t in messages) < min_episode_chars:
+        return
+    signals = "\n".join(t.text for t in turns if t.kind == "tool_output")
+    dialogue = "\n".join(t.text for t in messages)
+    error = _ERROR_SIGNAL_RE.search(signals) or _ERROR_SIGNAL_RE.search(dialogue)
+    verified = _VERIFY_SIGNAL_RE.search(signals) or _VERIFY_SIGNAL_RE.search(dialogue)
+    domains = _match_domains(dialogue)
+    if require_technical_signal and not (
+        any(t.kind in ("tool_call", "tool_output") for t in turns)
+        or error
+        or (_ROOT_CAUSE_RE.search(dialogue) and (verified or domains))
     ):
-        return None
+        return
 
-    first_fallback = asst_texts[0] if asst_texts else tool_outputs[0]
-    primary = _truncate(
-        user_texts[0] if user_texts else (error_sig or first_fallback), MAX_FIELD_CHARS
-    )
-    last_asst = _truncate(asst_texts[-1], MAX_FIELD_CHARS) if asst_texts else ""
-    core_shift = _truncate(
-        root_cause
-        or last_asst
-        or verify_sig
-        or "Inspect failing probe output and apply targeted fix.",
-        MAX_FIELD_CHARS,
-    )
-    title = _truncate(error_sig or primary, MAX_TITLE_CHARS)
-    trigger_text = (
-        f"{primary} | Error signal: {error_sig}"
-        if error_sig and error_sig not in primary
-        else primary
-    )
-    situation_trigger = _truncate(trigger_text, MAX_FIELD_CHARS)
-    probes = "; ".join(tool_calls[:3]) if tool_calls else "direct diagnostic inspection"
-    ev = error_sig or "reproducible fault"
-    decision_boundary = _truncate(
-        f"Trigger only when observing matching failure evidence ({ev}) "
-        f"confirmed via {probes}; skip for healthy routine operations.",
-        MAX_FIELD_CHARS,
-    )
-    trace_parts = [
-        f"Symptom: {primary}",
-        *(["Probes: " + "; ".join(tool_calls[:MAX_TOOL_SNIPPETS])] if tool_calls else []),
-        *([f"Failure evidence: {error_sig}"] if error_sig else []),
-        f"Fix / Shift: {core_shift}",
-        *([f"Verification: {verify_sig}"] if verify_sig else []),
-    ]
-    domains = matched_domains if matched_domains else ("engineering",)
-    tags = tuple(dict.fromkeys([*domains, *sorted(set(_SYMBOL_TAG_RE.findall(episode_text)))]))[
-        :MAX_TAGS
-    ]
-    digest = hashlib.sha256(
-        f"{default_kind}\n{title}\n{situation_trigger}\n{core_shift}".encode()
-    ).hexdigest()[:ID_HASH_HEX_LENGTH]
+    for part, chunk in enumerate(_chunks(messages), 1):
+        transcript = "\n".join(f"[{t.role}] {t.text}" for t in chunk)
+        digest = hashlib.sha256(f"{default_kind}\n{transcript}".encode()).hexdigest()
+        start, end = chunk[0].line_number, chunk[-1].line_number
+        locator = f"codex:{source_id}#L{start}-L{end} part {part}"
+        prompt = next((t.text for t in chunk if t.role == "user"), "")
+        reply = next((t.text for t in reversed(chunk) if t.role == "assistant"), "")
+        if not prompt and part > 1 and messages[0].role == "user":
+            prompt = messages[0].text
+        cue = _truncate(prompt or reply, MAX_FIELD_CHARS)
+        tags = tuple(dict.fromkeys([*domains, *_SYMBOL_TAG_RE.findall(transcript)]))[:MAX_TAGS]
+        notes: list[str] = []
+        if error:
+            notes.append(f"Diagnosis: {error[0]}")
+        if verified:
+            notes.append(f"Verification: {verified[0]}")
+        summary = {
+            "situation_trigger": cue,
+            "decision_boundary": " ".join(notes),
+            "core_shift": _truncate(reply, MAX_FIELD_CHARS),
+        }
+        # Index the whole transcript even when the compact summary omits a turn.
+        if any(t.text not in summary.values() for t in chunk):
+            summary["excerpt"] = transcript
+        yield Document(
+            id=f"kb:{default_kind}-{digest[:ID_HASH_HEX_LENGTH]}",
+            title=_truncate(prompt or reply, MAX_TITLE_CHARS),
+            kind=default_kind,
+            tags=tags,
+            facets={"domains": domains},
+            summary_fields=summary,
+            detail_payload={
+                "trap_setup": locator,
+                "contrastive_trace": transcript,
+                "role_notes": {role_note_key: " ".join(notes) or "Sanitized dialogue excerpt."},
+            },
+            metadata={
+                "source_format": "codex_jsonl",
+                "source_id": source_id,
+                "line_start": start,
+                "line_end": end,
+                "part": part,
+                "turn_count": len(chunk),
+                "has_error_signal": bool(error),
+                "has_verification": bool(verified),
+            },
+        )
 
-    cue = error_sig or "concrete reproduction"
-    verify_note = verify_sig or "Confirm fix with a targeted passing check."
-    default_guidance = (
-        f"Diagnosis: Verify failing signal ({cue}) before applying fix. Verification: {verify_note}"
-    )
 
-    draft = Document(
-        id=f"kb:{default_kind}-{digest}",
-        title=title,
-        kind=default_kind,
-        tags=tags,
-        facets={"domains": domains},
-        summary_fields={
-            "situation_trigger": situation_trigger,
-            "decision_boundary": decision_boundary,
-            "core_shift": core_shift,
-        },
-        detail_payload={
-            "trap_setup": _truncate(error_sig or primary, MAX_FIELD_CHARS),
-            "contrastive_trace": _truncate("\n".join(trace_parts), MAX_TRACE_CHARS),
-            "role_notes": {role_note_key: default_guidance},
-        },
-        metadata={
-            "source_format": "codex_jsonl",
-            "turn_count": len(turns),
-            "has_error_signal": bool(error_sig),
-            "has_verification": bool(verify_sig),
-        },
-    )
-    return sanitizer.sanitize_document(draft), episode_text
+def _read_source(path: Path) -> tuple[str, list[ParsedTurn]]:
+    """Fingerprint the uncompressed UTF-8 source without storing its path or session ID."""
+    digest = hashlib.sha256()
+
+    def hashed_lines(stream: TextIO) -> Iterator[str]:
+        for line in stream:
+            digest.update(line.encode("utf-8"))
+            yield line
+
+    with open_jsonl_stream(path) as stream:
+        turns = parse_rollout_turns(hashed_lines(stream))
+    return digest.hexdigest()[:ID_HASH_HEX_LENGTH], turns
 
 
 class CodexJsonlSource:
-    """Path-agnostic ``DocumentSource`` extracting two-tier cards from Codex rollout JSONL files."""
+    """Path-agnostic ``DocumentSource`` extracting excerpts from Codex rollout JSONL files."""
 
     def __init__(
         self,
@@ -394,7 +387,7 @@ class CodexJsonlSource:
         sanitizer: TextSanitizer | None = None,
         min_episode_chars: int = DEFAULT_MIN_EPISODE_CHARS,
         role_note_key: str = DEFAULT_ROLE_NOTE_KEY,
-        require_technical_signal: bool = True,
+        require_technical_signal: bool = False,
     ) -> None:
         """Initialize the Codex rollout source from explicit files or directories."""
         self._paths: tuple[Path, ...] = tuple(Path(item) for item in paths)
@@ -420,25 +413,27 @@ class CodexJsonlSource:
     def iter_documents(self) -> Iterator[Document]:
         """Yield extracted and sanitized ``Document`` instances across all configured files."""
         for file_path in self._iter_rollout_files():
-            with open_jsonl_stream(file_path) as stream:
-                turns = parse_rollout_turns(stream)
-            for ep_turns in segment_episodes(turns):
-                built = _build_draft_document(
-                    ep_turns,
+            source_id, turns = _read_source(file_path)
+            for episode in segment_episodes(turns):
+                for draft in _documents_for_episode(
+                    episode,
+                    source_id=source_id,
                     default_kind=self._default_kind,
                     role_note_key=self._role_note_key,
                     sanitizer=self._sanitizer,
+                    min_episode_chars=self._min_episode_chars,
                     require_technical_signal=self._require_technical_signal,
-                )
-                if built is None or len(built[1].strip()) < self._min_episode_chars:
-                    continue
-                draft, ep_text = built
-                doc = draft if self._distiller is None else self._distiller.distill(ep_text, draft)
-                if doc is not None:
-                    yield self._sanitizer.sanitize_document(doc)
+                ):
+                    doc = draft
+                    if self._distiller is not None:
+                        doc = self._distiller.distill(
+                            draft.detail_payload["contrastive_trace"], draft
+                        )
+                    if doc is not None:
+                        yield self._sanitizer.sanitize_document(doc)
 
 
-def _coerce_bool(value: Any, *, default: bool = True) -> bool:
+def _coerce_bool(value: Any, *, default: bool = False) -> bool:
     """Coerce CLI string or boolean flag values cleanly."""
     if value is None:
         return default
@@ -465,9 +460,7 @@ def create_source(paths: Sequence[Path], **options: Any) -> DocumentSource:
         min_episode_chars=int(options.get("min_episode_chars") or DEFAULT_MIN_EPISODE_CHARS),
         role_note_key=str(options.get("role_note_key") or DEFAULT_ROLE_NOTE_KEY).strip()
         or DEFAULT_ROLE_NOTE_KEY,
-        require_technical_signal=_coerce_bool(
-            options.get("require_technical_signal"), default=True
-        ),
+        require_technical_signal=_coerce_bool(options.get("require_technical_signal")),
     )
 
 

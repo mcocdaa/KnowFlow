@@ -1,0 +1,9 @@
+{"query_id":"transfer-dialogue-1","query":"How can we prevent two SQLite transactions upgrading their read locks at the same time?","profile":"precision","relevant_ids":["kb:codex_walkthrough-8d6da48f7f83c920"],"is_negative":false,"top_k":3,"min_score":0.0}
+{"query_id":"transfer-dialogue-2","query":"Postal codes lose the leftmost digit when Excel infers the data type. How do we keep the file intact?","profile":"precision","relevant_ids":["kb:codex_walkthrough-b9d686fa705b04aa"],"is_negative":false,"top_k":3,"min_score":0.0}
+{"query_id":"transfer-dialogue-3","query":"How to define the UTC boundaries for sales on a 25-hour day in the fall?","profile":"precision","relevant_ids":["kb:codex_walkthrough-94c8804ac2d3e7da"],"is_negative":false,"top_k":3,"min_score":0.0}
+{"query_id":"transfer-dialogue-4","query":"电子发票里汉字变成一个个小方块应该从哪里排查？","profile":"precision","relevant_ids":["kb:codex_walkthrough-0bc1aee7646efc52"],"is_negative":false,"top_k":3,"min_score":0.0}
+{"query_id":"transfer-dialogue-5","query":"手机竖拍的照片做成缩略图后为什么躺平了？","profile":"precision","relevant_ids":["kb:codex_walkthrough-5480eb3f93363614"],"is_negative":false,"top_k":3,"min_score":0.0}
+{"query_id":"transfer-dialogue-6","query":"播客章节结束处听不到最后一个字怎么办？","profile":"precision","relevant_ids":["kb:codex_walkthrough-63e3a855a10dc378"],"is_negative":false,"top_k":3,"min_score":0.0}
+{"query_id":"transfer-irrelevant-1","query":"SQLite 的全文搜索可以用中文分词吗？","profile":"precision","relevant_ids":[],"is_negative":true,"top_k":3,"min_score":0.0}
+{"query_id":"transfer-irrelevant-2","query":"How can I sign a PDF for an invoice?","profile":"precision","relevant_ids":[],"is_negative":true,"top_k":3,"min_score":0.0}
+{"query_id":"transfer-irrelevant-3","query":"How can I remove the background from an uploaded photo?","profile":"precision","relevant_ids":[],"is_negative":true,"top_k":3,"min_score":0.0}
