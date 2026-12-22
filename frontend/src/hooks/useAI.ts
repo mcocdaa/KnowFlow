@@ -26,8 +26,7 @@ export const useAI = () => {
       setLoading(true);
       setError(null);
       try {
-        const current = await loadCorpus();
-        const results = await api.aiSearch(query, current.items);
+        const results = await api.aiSearch(query);
         setSearchResults(results);
       } catch (searchError) {
         setError(getErrorMessage(searchError, t('语义检索失败', 'Semantic search failed')));
@@ -35,7 +34,7 @@ export const useAI = () => {
         setLoading(false);
       }
     },
-    [loadCorpus, t],
+    [t],
   );
 
   const autoTag = useCallback(async () => {

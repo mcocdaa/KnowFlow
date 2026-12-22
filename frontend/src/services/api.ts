@@ -6,6 +6,7 @@ import type {
   KnowledgeItem,
   PagedItems,
   PluginManifest,
+  RAGMatch,
   SearchParams,
 } from '../types';
 
@@ -33,6 +34,7 @@ interface ItemWrapper {
     updated_at?: string;
   };
   key_info?: Record<string, KeyDefinition>;
+  rag_match?: RAGMatch;
 }
 
 interface PagedItemsWire {
@@ -50,6 +52,7 @@ const transformItemData = (itemWrapper: ItemWrapper): KnowledgeItem => ({
   keyInfo: itemWrapper.key_info,
   createdAt: itemWrapper.item?.created_at || itemWrapper.attributes?.created_at || '',
   updatedAt: itemWrapper.item?.updated_at || itemWrapper.attributes?.updated_at || '',
+  ...(itemWrapper.rag_match ? { ragMatch: itemWrapper.rag_match } : {}),
 });
 
 async function request<T>(path: string, options?: RequestInit): Promise<T> {
@@ -198,10 +201,13 @@ export const api = {
     return transformItemData(data);
   },
 
-  async aiSearch(query: string, items: KnowledgeItem[]): Promise<KnowledgeItem[]> {
-    // ItemBrief 协议字段名为 attributes；内部命名 keyValues 在此边界做映射
-    const briefs = items.map((i) => ({ id: i.id, name: i.name, attributes: i.keyValues }));
-    const data = await request<ItemWrapper[]>('/ai/search', jsonInit('POST', { query, items: briefs }));
+  async aiSearch(query: string, items?: KnowledgeItem[]): Promise<KnowledgeItem[]> {
+    // 未传 items 时走全库原生 RAG 切片检索；传入 items 时保持兼容模式
+    const payload =
+      items === undefined
+        ? { query }
+        : { query, items: items.map((i) => ({ id: i.id, name: i.name, attributes: i.keyValues })) };
+    const data = await request<ItemWrapper[]>('/ai/search', jsonInit('POST', payload));
     return data.map(transformItemData);
   },
 

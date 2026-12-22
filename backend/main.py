@@ -15,6 +15,7 @@ from core import plugin_manager
 from managers.category_manager import category_manager
 from managers.db_manager import db_manager
 from managers.key_manager import key_manager
+from managers.rag_manager import rag_manager
 
 
 @asynccontextmanager
@@ -22,12 +23,14 @@ async def lifespan(app: FastAPI):
     await db_manager.initialize()
     await category_manager.initialize()
     await key_manager.initialize()
+    await rag_manager.initialize()
 
     plugin_manager.initialize(app)
     await plugin_manager.load_all_plugins()
 
     yield
 
+    rag_manager.close()
     await db_manager.close()
 
 

@@ -94,6 +94,20 @@ class DBManager:
             name="item_fulltext_index",
             default_language="none",
         )
+        await self.db["rag_chunks"].create_index([("item_id", 1), ("chunk_index", 1)], unique=True)
+        await self.db["rag_chunks"].create_index([("category_name", 1)])
+        await self.db["rag_chunks"].create_index([("item_id", 1), ("content_sha256", 1)])
+        await self.db["rag_chunks"].create_index([("kind", 1)])
+
+    @retry_on_connection_error
+    async def insert_many(self, collection: str, documents: list[dict[str, Any]]) -> int:
+        """
+        批量插入多个文档
+        """
+        if not documents:
+            return 0
+        result = await self.db[collection].insert_many(documents)
+        return len(result.inserted_ids)
 
     @retry_on_connection_error
     async def insert_one(self, collection: str, document: dict[str, Any]) -> Any:
@@ -145,6 +159,20 @@ class DBManager:
         """
         result = await self.db[collection].update_one(query, update, upsert=upsert)
         return result.modified_count
+
+    @retry_on_connection_error
+    async def replace_one(
+        self,
+        collection: str,
+        query: dict[str, Any],
+        document: dict[str, Any],
+        upsert: bool = False,
+    ) -> int:
+        """
+        原子替换单个文档
+        """
+        result = await self.db[collection].replace_one(query, document, upsert=upsert)
+        return result.modified_count + (1 if result.upserted_id is not None else 0)
 
     @retry_on_connection_error
     async def delete_one(self, collection: str, query: dict[str, Any]) -> int:

@@ -42,6 +42,7 @@ KnowFlow 采用前后端分离架构，支持插件扩展和动态属性系统�
 |------|------|
 | [技术栈](./architecture/tech-stack.md) | 前后端技术选型及版本 |
 | [模块划分](./architecture/modules.md) | 前后端模块划分及依赖关系 |
+| [原生 RAG 与外部检索](./architecture/native-rag.md) | 切片混合检索与标准外部检索协议 |
 | [数据存储](./architecture/data-storage.md) | MongoDB 集合结构和索引策略 |
 | [关键流程](./architecture/flows.md) | 文件导入、检索、插件加载等核心流程 |
 

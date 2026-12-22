@@ -74,19 +74,16 @@ curl -s -X POST http://localhost:3002/api/v1/item \
 curl -s "http://localhost:3002/api/v1/item"
 curl -s "http://localhost:3002/api/v1/item/search?q=RAG&sort=recent"
 
-# 3. 混合 AI 语义检索
+# 3. 原生全库 RAG 语义检索（仅在兼容模式下传 items）
 curl -s -X POST http://localhost:3002/api/v1/ai/search \
   -H "Content-Type: application/json" \
-  -d '{
-    "query": "检索增强生成与向量嵌入索引",
-    "items": [
-      {
-        "id": "507f1f77bcf86cd799439011",
-        "name": "RAG 架构设计笔记",
-        "attributes": {"tags": ["RAG", "VectorSearch"], "rating": 5}
-      }
-    ]
-  }'
+  -d '{"query": "检索增强生成与向量嵌入索引"}'
+
+# 4. 对外标准 Dify 只读检索接口（须配置 Token 与已发布集合）
+curl -s -X POST http://localhost:3002/api/v1/retrieval \
+  -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"knowledge_id": "engineering", "query": "异步重试", "retrieval_setting": {"top_k": 3, "score_threshold": 0.0}}'
 ```
 
 > 注：单复数路由（`/api/v1/item`、`/api/v1/item/search`、`/api/v1/item/{id}` 与 `/api/v1/items`、`/api/v1/items/search`、`/api/v1/items/{id}`）均已同步挂载并完全兼容。
@@ -102,14 +99,19 @@ curl -s -X POST http://localhost:3002/api/v1/ai/search \
 | `MONGODB_URL` | MongoDB 连接地址 | `mongodb://mongodb:27017` |
 | `MONGODB_DB_NAME` | MongoDB 数据库名称 | `knowflow` |
 | `DOUBAO_API_KEY` | 豆包大模型 API Key（可选，留空时自动使用本地 `fastembed` 向量推理） | *（空）* |
+| `RAG_EMBEDDER` | 原生 RAG 向量后端（`fastembed` / `openai` / `none`） | `fastembed` |
+| `RAG_EMBEDDING_MODEL` | 向量模型标识 | `BAAI/bge-small-zh-v1.5` |
+| `RETRIEVAL_API_TOKEN` | 对外 `POST /api/v1/retrieval` 只读 Bearer Token（留空默认拒绝 `401`） | *（空）* |
+| `RETRIEVAL_COLLECTIONS_JSON` | 集合 `knowledge_id` 到授权分类子树的 JSON 映射 | *（空）* |
+| `RETRIEVAL_TOKENS_JSON` | 可选多 Token 授权映射 `{token: {knowledge_id: ...}}` | *（空）* |
 
 ### 目录结构
 
 ```text
 KnowFlow/
-├── backend/          # FastAPI 后端（api/v1、managers、插件加载器、pytest 测试集）
+├── backend/          # FastAPI 后端（api/v1、managers、rag 核心、插件加载器、pytest 测试集）
 ├── frontend/         # React 19 + TypeScript + Vite + Ant Design 前端（Web 与 Electron）
-├── plugins/          # 热插拔扩展插件目录（rating、knowflow_openclaw）
+├── plugins/          # 热插拔扩展插件目录（rating、knowflow_openclaw、rag_retrieval）
 ├── docker/           # 分层 Docker Compose 编排配置
 ├── compose.yaml      # 一键启动 Docker Compose 入口
 ├── scripts/          # 本地开发启停脚本（start.sh / stop.sh）

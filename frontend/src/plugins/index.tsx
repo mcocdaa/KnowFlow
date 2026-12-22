@@ -1,5 +1,5 @@
 import React from 'react';
-import { Tag, Typography } from 'antd';
+import { Space, Tag, Typography } from 'antd';
 import { registerPluginComponent, type PluginComponentProps } from './loader';
 import StarRating from './components/StarRating';
 import { useI18n } from '../i18n';
@@ -55,9 +55,46 @@ const OpenClawPluginWrapper: React.FC<PluginComponentProps> = ({ value, keyDefin
   return <Typography.Text>{typeof value === 'string' ? t(value) : String(value)}</Typography.Text>;
 };
 
+const RAG_VISIBILITY_LABELS: Record<string, { zh: string; en: string; color: string }> = {
+  inherit: { zh: '跟随分类', en: 'Inherit', color: 'default' },
+  public: { zh: '公开检索', en: 'Public', color: 'green' },
+  private: { zh: '禁止外检', en: 'Private', color: 'red' },
+};
+
+const RagRetrievalPluginWrapper: React.FC<PluginComponentProps> = ({ value, keyDefinition }) => {
+  const { locale } = useI18n();
+  if (keyDefinition.name === 'rag_visibility') {
+    const key = String(value || 'inherit').toLowerCase();
+    const info = RAG_VISIBILITY_LABELS[key] ?? RAG_VISIBILITY_LABELS.private;
+    return <Tag color={info.color}>{locale === 'zh' ? info.zh : info.en}</Tag>;
+  }
+  if (keyDefinition.name === 'rag_domains') {
+    const domains = Array.isArray(value)
+      ? value.filter((item): item is string => typeof item === 'string' && item.trim().length > 0)
+      : [];
+    if (domains.length === 0) {
+      return <Typography.Text type="secondary">—</Typography.Text>;
+    }
+    return (
+      <Space wrap size={4}>
+        {domains.map((domain) => (
+          <Tag key={domain} color="blue">
+            {domain}
+          </Tag>
+        ))}
+      </Space>
+    );
+  }
+  if (value === undefined || value === null || value === '') {
+    return <Typography.Text type="secondary">—</Typography.Text>;
+  }
+  return <Typography.Text>{String(value)}</Typography.Text>;
+};
+
 export function initializePlugins(): void {
   registerPluginComponent('rating', StarRatingWrapper);
   registerPluginComponent('knowflow_openclaw', OpenClawPluginWrapper);
+  registerPluginComponent('rag_retrieval', RagRetrievalPluginWrapper);
 }
 
 initializePlugins();

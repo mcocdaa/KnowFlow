@@ -17,6 +17,7 @@
 | 分类管理 | 分类 CRUD | [categories.md](./api/categories.md) |
 | Key 管理 | Key 定义 CRUD | [keys.md](./api/keys.md) |
 | 插件系统 | 插件相关接口 | [plugins.md](./api/plugins.md) |
+| 原生 RAG 与外部检索 | `POST /ai/search`（全库切片检索）、`GET /ai/rag/status`、`POST /ai/rag/reindex`、`POST /retrieval`（Dify 外部知识库只读接口，独立 Bearer 鉴权，不包裹管理端 envelope） | [native-rag.md](../architecture/native-rag.md) |
 
 ---
 
