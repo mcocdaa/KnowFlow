@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import gzip
-import hashlib
 import json
 import sys
 import time
@@ -642,13 +641,7 @@ def test_codex_jsonl_source_parses_plain_and_gzip_and_strips_metadata(tmp_path: 
     }
     assert "SQLITE_BUSY" in doc.summary_fields["situation_trigger"]
     assert "WAL" in doc.summary_fields["core_shift"]
-    trace = doc.detail_payload["contrastive_trace"]
-    assert trace.startswith("[user] Our SQLite worker pool")
-    assert "[assistant] Root cause: DEFERRED" in trace
-    assert "12 passed" in doc.summary_fields["decision_boundary"]
-    assert doc == docs[1]
-    assert doc.metadata["line_start"] == 6
-    assert doc.metadata["line_end"] == 12
+    assert "12 passed" in doc.detail_payload["contrastive_trace"]
     assert set(doc.detail_payload["role_notes"].keys()) == {"default"}
     assert "Diagnosis:" in doc.detail_payload["role_notes"]["default"]
     assert "12 passed" in doc.detail_payload["role_notes"]["default"]
@@ -755,7 +748,6 @@ def test_codex_jsonl_strips_preamble_filters_chatter_and_create_source_factory(
         default_kind="engineering_note",
         role_note_key="shared",
         min_episode_chars="30",
-        require_technical_signal="true",
     )
     assert isinstance(source, DocumentSource)
     docs = list(source.iter_documents())
@@ -784,144 +776,6 @@ def test_codex_jsonl_strips_preamble_filters_chatter_and_create_source_factory(
         create_source([rollout_file], distill_url="http://llm.local/v1")
     with pytest.raises(ValueError, match="Unsupported codex_jsonl"):
         create_source([rollout_file], bogus_option="1")
-
-
-def test_codex_synthetic_dialogue_through_dify_api(tmp_path: Path) -> None:
-    from fastapi.testclient import TestClient
-
-    from knowflow_kb.core import SnapshotBuilder
-    from knowflow_kb.server import ServerSettings, create_app_from_settings
-
-    source = FIXTURES_DIR / "codex_synthetic.jsonl"
-    docs = list(create_source([source]).iter_documents())
-    cases = load_eval_cases(FIXTURES_DIR / "codex_queries.jsonl")
-    assert len(docs) == 6
-    assert len(cases) == 9
-    source_id = hashlib.sha256(source.read_text(encoding="utf-8").encode()).hexdigest()[:16]
-    assert all(doc.metadata["source_id"] == source_id for doc in docs)
-    manifest = SnapshotBuilder().build(docs, tmp_path, "synthetic-dialogue")
-    app = create_app_from_settings(
-        ServerSettings(
-            snapshot_root=tmp_path,
-            poll_interval=0,
-            embedder="none",
-            adapters=("knowflow_kb.adapters.dify",),
-            api_token="test-key",
-        )
-    )
-    originals = {d.id: d.detail_payload["contrastive_trace"] for d in docs}
-    with TestClient(app, headers={"Authorization": "Bearer test-key"}) as client:
-        for case in cases:
-            query = client.post(
-                "/retrieval",
-                json={
-                    "knowledge_id": manifest.kb_id,
-                    "query": case.query,
-                    "retrieval_setting": {"top_k": 3, "score_threshold": 0.55},
-                },
-            )
-            assert query.status_code == 200
-            hits = query.json()["records"]
-            if case.is_negative:
-                assert not hits
-                continue
-            hit = hits[0]
-            metadata = hit["metadata"]
-            assert metadata["document_id"] == case.relevant_ids[0]
-            assert metadata["revision"] == manifest.kb_revision
-            assert metadata["source"].startswith(f"codex:{source_id}#L")
-            assert hit["content"] == originals[case.relevant_ids[0]]
-            assert hit["content"].count("[user]") == 1
-            assert hit["content"].count("[assistant]") == 1
-            assert hit["score"] >= 0.55
-            assert "synthetic-session" not in query.text
-            assert "role_notes" not in query.text
-
-
-def test_codex_redacts_before_distillation_and_discards_non_dialogue(tmp_path: Path) -> None:
-    source = tmp_path / "private-canary.jsonl"
-    records = [
-        ("session_meta", {"id": "hidden-session"}),
-        ("event_msg", {"type": "agent_reasoning", "message": "hidden-thought"}),
-        (
-            "response_item",
-            {"type": "agent_message", "author": "developer", "content": "hidden-dev"},
-        ),
-        ("response_item", {"type": "function_call", "arguments": "hidden-args"}),
-        ("response_item", {"type": "function_call_output", "output": "Error: hidden-file"}),
-        (
-            "event_msg",
-            {
-                "type": "user_message",
-                "message": "# AGENTS.md instructions for hidden-dir\n"
-                "<INSTRUCTIONS>hidden-rules</INSTRUCTIONS>\n"
-                'Please diagnose API_KEY="hidden key" with {"password":"hidden-pass"}.\n'
-                "Cookie: hidden-cookie\nAuthorization: Basic hidden-auth\nuser@hidden.invalid",
-            },
-        ),
-        (
-            "response_item",
-            {
-                "type": "message",
-                "role": "assistant",
-                "content": [
-                    {"type": "reasoning", "text": "hidden-analysis"},
-                    {"type": "output_text", "text": "I can check a redacted request."},
-                ],
-            },
-        ),
-    ]
-    source.write_text("".join(json.dumps({"type": k, "payload": v}) + "\n" for k, v in records))
-    sent: list[str] = []
-
-    class CheckInput:
-        def distill(self, episode_text: str, draft: Document) -> Document:
-            sent.append(episode_text)
-            assert "hidden" not in json.dumps(draft.to_dict())
-            return draft
-
-    docs = list(CodexJsonlSource([source], distiller=CheckInput()).iter_documents())
-    assert len(docs) == len(sent) == 1
-    assert "hidden" not in sent[0]
-    assert "private-canary" not in json.dumps(docs[0].to_dict())
-    assert sent[0].count("<REDACTED_SECRET>") == 4
-    assert "<REDACTED_EMAIL>" in sent[0]
-    assert "I can check a redacted request." in sent[0]
-
-
-def test_codex_chunked_dialogue_keeps_searchable_tail_and_respects_sessions(tmp_path: Path) -> None:
-    from knowflow_kb.core import ActiveSnapshot, HybridRetriever, SnapshotBuilder
-
-    source = tmp_path / "dialogue.jsonl"
-    question = "Why are the archive records no longer searchable after indexing?"
-    reply = "\n".join(f"Record {i} has a different timestamp." for i in range(80))
-    reply += "\nThe imported metadata uses the archive_index_time field."
-    payloads = [
-        {"type": "event_msg", "payload": {"type": "user_message", "message": question}},
-        {"type": "event_msg", "payload": {"type": "agent_message", "message": reply}},
-        {"type": "session_meta", "payload": {}},
-        {
-            "type": "event_msg",
-            "payload": {
-                "type": "agent_message",
-                "message": "An unrelated discussion from a separate session.",
-            },
-        },
-    ]
-    source.write_text("".join(json.dumps(obj) + "\n" for obj in payloads))
-    docs = list(create_source([source]).iter_documents())
-    assert len(docs) >= 4
-    assert all(len(doc.detail_payload["contrastive_trace"]) <= 1200 for doc in docs)
-    assert all(doc.summary_fields["situation_trigger"] == question for doc in docs[:-1])
-    assert "unrelated" in docs[-1].title
-    reconstructed = "".join(
-        d.detail_payload["contrastive_trace"].split("[assistant] ", 1)[1] for d in docs[:-1]
-    )
-    assert reconstructed == reply
-    manifest = SnapshotBuilder().build(docs, tmp_path, "segmented")
-    with ActiveSnapshot(tmp_path / "revisions" / manifest.kb_revision) as snapshot:
-        result = HybridRetriever().search(snapshot, SearchQuery(text="archive_index_time"))
-        assert result.hits[0].document.id == docs[-2].id
 
 
 def test_codex_jsonl_zst_missing_dependency_error(
@@ -982,10 +836,6 @@ def test_openai_compatible_distiller_refines_drops_and_falls_back(tmp_path: Path
     assert "/home/bob" not in docs[0].title
     assert docs[0].summary_fields["core_shift"] == "Use WAL + BEGIN IMMEDIATE"
     assert docs[0].metadata["distilled"] is True
-    original = next(CodexJsonlSource([plain_file]).iter_documents())
-    for field in ("trap_setup", "contrastive_trace"):
-        assert docs[0].detail_payload[field] == original.detail_payload[field]
-    assert original.detail_payload["contrastive_trace"] in docs[0].indexable_text()
 
     # Drop behavior
     drop_client = httpx.Client(

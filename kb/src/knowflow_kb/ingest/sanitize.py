@@ -25,14 +25,7 @@ _URL_CREDENTIALS_PATTERN = re.compile(
 _PEM_PRIVATE_KEY_PATTERN = re.compile(
     r"-----BEGIN [A-Z0-9 ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z0-9 ]*PRIVATE KEY-----"
 )
-_BEARER_TOKEN_PATTERN = re.compile(
-    r"(?i)\b((?:Bearer|Authorization[ \t]*:[ \t]*Basic)[ \t]+)[A-Za-z0-9._~+/-]+=*"
-)
-_ASSIGNED_SECRET_PATTERN = re.compile(
-    r"""(?ix)(\b(?:[a-z0-9]+[_-])*(?:api[_-]?key|token|password|passwd|secret|access[_-]?key)"""
-    r"""["']?\s*[:=]\s*)(?:"(?:\\.|[^"\\])*"|'[^']*'|[^\s,;&"'}]+)"""
-)
-_COOKIE_HEADER_PATTERN = re.compile(r"(?im)\b((?:set-)?cookie:\s*)[^\r\n]+")
+_BEARER_TOKEN_PATTERN = re.compile(r"(?i)\b(Bearer\s+)[A-Za-z0-9._~+/-]{8,}=*")
 _API_KEY_PATTERNS: tuple[re.Pattern[str], ...] = (
     re.compile(r"\bsk-[A-Za-z0-9_-]{12,}\b"),
     re.compile(r"\b(?:gh[pousr]_[A-Za-z0-9_]{16,}|github_pat_[A-Za-z0-9_]{16,})\b"),
@@ -136,8 +129,6 @@ class TextSanitizer:
         if cfg.redact_secrets:
             result = _PEM_PRIVATE_KEY_PATTERN.sub(cfg.secret_replacement, result)
             result = _BEARER_TOKEN_PATTERN.sub(rf"\1{cfg.secret_replacement}", result)
-            for pattern in (_ASSIGNED_SECRET_PATTERN, _COOKIE_HEADER_PATTERN):
-                result = pattern.sub(lambda m: m[1] + cfg.secret_replacement, result)
             for pattern in _API_KEY_PATTERNS:
                 result = pattern.sub(cfg.secret_replacement, result)
 
@@ -192,10 +183,8 @@ class TextSanitizer:
             id=doc.id,
             title=self.sanitize_text(doc.title),
             kind=doc.kind,
-            tags=tuple(self.sanitize_text(tag) for tag in doc.tags),
-            facets={
-                k: tuple(self.sanitize_text(v) for v in vals) for k, vals in doc.facets.items()
-            },
+            tags=doc.tags,
+            facets=doc.facets,
             summary_fields=sanitized_summary,
             detail_payload=sanitized_detail,
             metadata=sanitized_metadata,

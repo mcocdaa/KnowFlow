@@ -11,9 +11,6 @@ spec:
       containers:
         - name: knowflow-kb
           volumeMounts:
-            - name: knowflow-api-token
-              mountPath: /run/secrets/knowflow
-              readOnly: true
             - name: kb-snapshots
               mountPath: /data/kb/snapshots
               readOnly: true
@@ -30,10 +27,3 @@ spec:
           persistentVolumeClaim:
             claimName: knowflow-kb-models
             readOnly: true
-        - name: knowflow-api-token
-          secret:
-            secretName: knowflow-kb-secrets
-            defaultMode: 256
-            items:
-              - key: api-token
-                path: api-token

@@ -16,8 +16,8 @@ from fastapi import HTTPException
 from fastapi.testclient import TestClient
 
 from knowflow_kb import cli
-from knowflow_kb.adapters.dify import (
-    DifyAdapter,
+from knowflow_kb.adapters.two_tier_kb import (
+    TwoTierKBAdapter,
     build_search_payload,
     create_adapter,
 )
@@ -419,27 +419,25 @@ def test_bearer_auth_disabled_vs_enabled_and_probes_always_open() -> None:
     manager = FakeSnapshotManager(handle)
     retriever = RecordingRetriever([SearchHit(document=docs[0], score=0.85)])
 
-    open_app = create_app(manager, retriever, auth_token=None, start_watcher=False)
-    for missing in (None, "", "   "):
-        with pytest.raises(ValueError, match="non-empty Bearer token"):
-            create_app(
-                manager,
-                retriever,
-                auth_token=missing,
-                adapters=[create_adapter()],
-                start_watcher=False,
-            )
+    open_app = create_app(
+        manager,
+        retriever,
+        auth_token=None,
+        adapters=load_adapters(["knowflow_kb.adapters.two_tier_kb"]),
+        start_watcher=False,
+    )
     assert not BearerAuthDependency("   ").enabled
     with TestClient(open_app) as client:
         assert client.post("/v1/documents/search", json={"query": "sqlite"}).status_code == 200
         assert client.get("/v1/documents/kb:ep-089").status_code == 200
-        assert client.post("/retrieval", json=_body()).status_code == 404
+        assert client.post("/v1/kb/search", json={"query": "sqlite"}).status_code == 200
+        assert client.get("/v1/kb/entries/kb:ep-089").status_code == 200
 
     protected_app = create_app(
         manager,
         retriever,
         auth_token="top-secret-token",
-        adapters=load_adapters(["knowflow_kb.adapters.dify"]),
+        adapters=load_adapters(["knowflow_kb.adapters.two_tier_kb"]),
         start_watcher=False,
     )
     with TestClient(protected_app) as client:
@@ -449,7 +447,8 @@ def test_bearer_auth_disabled_vs_enabled_and_probes_always_open() -> None:
         for method, url, kwargs in (
             ("POST", "/v1/documents/search", {"json": {"query": "sqlite"}}),
             ("GET", "/v1/documents/kb:ep-089", {}),
-            ("POST", "/retrieval", {"json": _body()}),
+            ("POST", "/v1/kb/search", {"json": {"query": "sqlite"}}),
+            ("GET", "/v1/kb/entries/kb:ep-089", {}),
         ):
             r_missing = client.request(method, url, **kwargs)
             assert r_missing.status_code == 401
@@ -600,20 +599,20 @@ def test_generic_documents_search_omits_detail_by_default_and_supports_opt_in() 
 
 
 def test_dynamic_adapter_loading_and_validation() -> None:
-    loaded = load_adapters(["knowflow_kb.adapters.dify", "  "])
+    loaded = load_adapters(["knowflow_kb.adapters.two_tier_kb", "  "])
     assert len(loaded) == 1
-    assert isinstance(loaded[0], DifyAdapter)
-    assert loaded[0].name == "dify"
+    assert isinstance(loaded[0], TwoTierKBAdapter)
+    assert loaded[0].name == "two_tier_kb"
 
-    explicit = load_adapters(["knowflow_kb.adapters.dify:create_adapter"])
+    explicit = load_adapters(["knowflow_kb.adapters.two_tier_kb:create_adapter"])
     assert len(explicit) == 1
-    assert explicit[0].name == "dify"
+    assert explicit[0].name == "two_tier_kb"
 
     with pytest.raises(ValueError, match="Duplicate route adapter name"):
         load_adapters(
             [
-                "knowflow_kb.adapters.dify",
-                "knowflow_kb.adapters.dify:create_adapter",
+                "knowflow_kb.adapters.two_tier_kb",
+                "knowflow_kb.adapters.two_tier_kb:create_adapter",
             ]
         )
 
@@ -624,234 +623,97 @@ def test_dynamic_adapter_loading_and_validation() -> None:
         load_adapters(["knowflow_kb.core.models:SCHEMA_VERSION"])
 
 
-def _body(
-    kb_id: str = "kb-test",
-    query: str = "lock",
-    threshold: float = 0.0,
-    top_k: int = 3,
-    **filters: list[str],
-) -> dict[str, Any]:
-    request: dict[str, Any] = {
-        "knowledge_id": kb_id,
-        "query": query,
-        "retrieval_setting": {"top_k": top_k, "score_threshold": threshold},
-    }
-    if filters:
-        request["metadata_condition"] = {
-            "logical_operator": "and",
-            "conditions": [
-                {"name": name, "comparison_operator": "in", "value": values}
-                for name, values in filters.items()
-            ],
-        }
-    return request
+def test_two_tier_adapter_search_contract_canonical_facet_and_payload_builder() -> None:
+    docs = _sample_documents()
+    doc_wrong_facet_key = Document(
+        id="kb:ep-091",
+        title="Doc using non-canonical singular facet key",
+        kind="walkthrough",
+        facets={"domain": ("database",)},
+        summary_fields={"situation_trigger": "trigger-3"},
+    )
+    handle = FakeSnapshotHandle(_sample_manifest(3), [*docs, doc_wrong_facet_key])
+    manager = FakeSnapshotManager(handle)
 
-
-def _dify_client(manager: FakeSnapshotManager, retriever: RecordingRetriever) -> TestClient:
+    retriever = RecordingRetriever(
+        [
+            SearchHit(document=docs[0], score=0.84),
+            SearchHit(document=docs[1], score=1.40),
+            SearchHit(document=doc_wrong_facet_key, score=0.60),
+            SearchHit(document=docs[0], score=0.40),
+            SearchHit(document=docs[1], score=math.nan),
+        ]
+    )
     app = create_app(
         manager,
         retriever,
-        auth_token="test-key",
-        adapters=load_adapters(["knowflow_kb.adapters.dify"]),
+        adapters=load_adapters(["knowflow_kb.adapters.two_tier_kb"]),
         start_watcher=False,
     )
-    return TestClient(app, headers={"Authorization": "Bearer test-key"})
 
-
-def test_retrieval_contract_includes_public_content_under_one_lease() -> None:
-    docs = _sample_documents()
-    docs.append(
-        Document(
-            id="kb:ep-091",
-            title="Non-canonical singular facet key",
-            kind="walkthrough",
-            facets={"domain": ("database",)},
-            summary_fields={"excerpt": "Safe generic excerpt"},
-            detail_payload={"trap_setup": "/private/path", "role_notes": {"*": "private"}},
-            metadata={"source": "/private/path", "internal": "private"},
+    with TestClient(app) as client:
+        cue_resp = client.post(
+            "/v1/kb/search",
+            json={
+                "query": "database is locked under load",
+                "mode": "cue",
+                "role": "reviewer_a",
+                "domains": [],
+                "kinds": [],
+                "top_k": 3,
+                "min_score": 0.55,
+            },
         )
-    )
-    handle = FakeSnapshotHandle(_sample_manifest(len(docs)), docs)
-    manager = FakeSnapshotManager(handle)
-    # Emulate the production retriever, which omits all details in its results.
-    summaries = handle.get_documents_summary([doc.id for doc in docs])
-    retriever = RecordingRetriever(
-        [
-            SearchHit(document=summaries[docs[index].id], score=score)
-            for index, score in [(0, 0.84), (1, 1.4), (2, 0.60), (0, 0.40), (1, math.nan)]
-        ]
-    )
-    with _dify_client(manager, retriever) as client:
-        before = manager.acquire_calls
-        cue = client.post("/retrieval", json=_body(threshold=0.55, top_k=8)).raise_for_status()
-        assert manager.acquire_calls == before + 1
+        assert cue_resp.status_code == 200
+        cue_body = cue_resp.json()
         assert retriever.queries[-1].profile == PROFILE_PRECISION
         assert retriever.queries[-1].facets == {}
-        assert retriever.queries[-1].min_score == 0.55
-        assert retriever.queries[-1].top_k == 8
-        assert set(cue.json()) == {"records"}
-        records = cue.json()["records"]
-        assert [hit["score"] for hit in records] == [0.84, 1.0, 0.60]
-        assert records[0] == {
-            "title": docs[0].title,
-            "score": 0.84,
-            "content": docs[0].detail_payload["contrastive_trace"],
-            "metadata": {
-                "document_id": docs[0].id,
-                "revision": handle.manifest.kb_revision,
-                "source": "",
-                "kind": docs[0].kind,
-                "domains": ["database", "systems"],
-            },
-        }
-        assert records[1]["content"] == docs[1].title
-        assert records[2]["content"] == "Safe generic excerpt"
-        assert records[2]["metadata"]["domains"] == []
-        assert records[2]["metadata"]["source"] == ""
-        for private in ("private", "role_notes", "reviewer_a", "General guidance", "Worker opens"):
-            assert private not in cue.text
+        assert len(cue_body["entries"]) == 3
+        assert all(entry["score"] >= 0.55 for entry in cue_body["entries"])
+        assert cue_body["entries"][1]["score"] == 1.0
+        # Canonical "domains" facet only: non-canonical "domain" key is not projected.
+        assert cue_body["entries"][2]["entry_id"] == "kb:ep-091"
+        assert cue_body["entries"][2]["domains"] == []
 
-        body = _body(kind=["walkthrough"], domains=["database"], top_k=5)
-        hits = client.post("/retrieval", json=body).raise_for_status().json()["records"]
-        assert [hit["score"] for hit in hits] == [0.84, 0.40]
+        minimal_entry = cue_body["entries"][1]
+        for field_name in (
+            "entry_id",
+            "title",
+            "kind",
+            "situation_trigger",
+            "decision_boundary",
+            "core_shift",
+        ):
+            assert isinstance(minimal_entry[field_name], str)
+        assert isinstance(minimal_entry["domains"], list)
+        assert isinstance(minimal_entry["score"], float)
+
+        search_resp = client.post(
+            "/v1/kb/search",
+            json={
+                "query": "lock convoy",
+                "mode": "search",
+                "role": "reviewer_b",
+                "domains": ["database"],
+                "kinds": ["walkthrough"],
+                "top_k": 5,
+                "min_score": 0.0,
+            },
+        )
+        assert search_resp.status_code == 200
         assert retriever.queries[-1].profile == PROFILE_RECALL
         assert retriever.queries[-1].facets == {"domains": ("database",)}
-        assert retriever.queries[-1].kinds == ("walkthrough",)
-        assert all(hit["metadata"]["document_id"] == docs[0].id for hit in hits)
-        one = client.post("/retrieval", json=_body(top_k=1)).raise_for_status().json()
-        assert one["records"] == records[:1]
-        for missing in (_body(domains=["other"]), _body(query="  ")):
-            assert client.post("/retrieval", json=missing).json() == {"records": []}
-        assert client.get("/retrieval").status_code == 405
-        assert client.get("/retrieval/" + docs[0].id).status_code == 404
-        assert [p for p in client.app.openapi()["paths"] if p.startswith("/retrieval")] == [
-            "/retrieval"
-        ]
+        assert [e["entry_id"] for e in search_resp.json()["entries"]] == ["kb:ep-089", "kb:ep-089"]
 
+        empty_resp = client.post(
+            "/v1/kb/search",
+            json={"query": "unrelated", "mode": "cue", "domains": ["nonexistent"]},
+        )
+        assert empty_resp.status_code == 200
+        assert empty_resp.json()["entries"] == []
 
-def test_retrieval_rejects_wrong_collection_and_invalid_requests_before_search() -> None:
-    manager = FakeSnapshotManager(FakeSnapshotHandle(_sample_manifest(), _sample_documents()))
-    retriever = RecordingRetriever()
-    with _dify_client(manager, retriever) as client:
-        wrong = client.post("/retrieval", json=_body(kb_id="another"))
-        assert wrong.status_code == 404
-        assert "kb-test" not in wrong.text
-        valid = _body(kind=["guide"])["metadata_condition"]
-        condition = valid["conditions"][0]
-        for broken in (
-            {},
-            {"logical_operator": "or"},
-            {**valid, "logical_operator": "or"},
-            {**valid, "conditions": []},
-            {**valid, "conditions": [condition, condition]},
-            {**valid, "conditions": [{**condition, "name": ["kind"]}]},
-            {**valid, "conditions": [{**condition, "name": "domain"}]},
-            {**valid, "conditions": [{**condition, "comparison_operator": "contains"}]},
-            *(
-                {**valid, "conditions": [{**condition, "value": value}]}
-                for value in ([], [""], [" "], [1], "guide", [None])
-            ),
-        ):
-            bad = {**_body(), "metadata_condition": broken}
-            assert client.post("/retrieval", json=bad).status_code == 422
-        for bad in (
-            {},
-            {"query": "hello"},
-            {**_body(), "role": "reader"},
-            {**_body(), "domains": ["unknown"]},
-            {**_body(), "knowledge_id": ""},
-            {**_body(), "retrieval_setting": {"top_k": 3}},
-            *(_body(top_k=k) for k in (0, 9, True, "2", 1.5)),
-            *(_body(threshold=t) for t in (-0.1, 1.1, False, "0.1")),
-        ):
-            assert client.post("/retrieval", json=bad).status_code == 422
-        assert retriever.queries == []
-
-
-def test_retrieval_unavailable_or_inconsistent_snapshot() -> None:
-    docs = _sample_documents()
-    missing_doc = FakeSnapshotHandle(_sample_manifest(), docs[1:])
-    retriever = RecordingRetriever([SearchHit(document=docs[0], score=0.9)])
-    for handle in (None, missing_doc):
-        with _dify_client(FakeSnapshotManager(handle), retriever) as client:
-            assert client.post("/retrieval", json=_body()).status_code == 503
-
-
-def test_retrieval_rechecks_inconsistent_backend_results() -> None:
-    docs = _sample_documents()
-    handle = FakeSnapshotHandle(_sample_manifest(), docs)
-    manager = FakeSnapshotManager(handle)
-
-    class UnfilteredRetriever(RecordingRetriever):
-        def search(self, snapshot: SnapshotHandle, query: SearchQuery) -> SearchResult:
-            return SearchResult(
-                kb_id=snapshot.manifest.kb_id,
-                kb_revision="wrong" if query.text == "stale" else snapshot.manifest.kb_revision,
-                hits=tuple(SearchHit(document=d, score=0.9) for d in docs),
-            )
-
-    with _dify_client(manager, UnfilteredRetriever()) as client:
-        for body in (_body(kind=["unauthorized"]), _body(domains=["other"])):
-            assert client.post("/retrieval", json=body).json() == {"records": []}
-        response = client.post("/retrieval", json=_body(query="stale"))
-        assert response.status_code == 503
-        assert all(doc.id not in response.text for doc in docs)
-
-
-def test_retrieval_blank_secret_file_prevents_startup(tmp_path: Path) -> None:
-    from knowflow_kb.server import create_app_from_settings
-
-    api_token_file = tmp_path / "api-token"
-    api_token_file.write_text("   \n")
-    settings = ServerSettings.from_env(
-        {
-            "KNOWFLOW_KB_SNAPSHOT_ROOT": str(tmp_path),
-            "KNOWFLOW_KB_API_TOKEN_FILE": str(api_token_file),
-            "KNOWFLOW_KB_API_TOKEN": "ignored",
-            "KNOWFLOW_KB_ADAPTERS": "knowflow_kb.adapters.dify",
-            "KNOWFLOW_KB_EMBEDDER": "none",
-        }
-    )
-    with pytest.raises(ValueError, match="non-empty Bearer token"):
-        create_app_from_settings(settings)
-
-
-def test_retrieval_stays_pinned_during_reload() -> None:
-    from dataclasses import replace
-
-    doc = _sample_documents()[0]
-    first = FakeSnapshotHandle(_sample_manifest(1), [doc])
-    next_doc = replace(doc, detail_payload={"content": "New content"})
-    second = FakeSnapshotHandle(replace(first.manifest, kb_revision="rev-next"), [next_doc])
-    manager = FakeSnapshotManager(first)
-
-    class SwappingRetriever(RecordingRetriever):
-        def search(self, snapshot: SnapshotHandle, query: SearchQuery) -> SearchResult:
-            manager._active = second
-            return super().search(snapshot, query)
-
-    retriever = SwappingRetriever([SearchHit(document=doc, score=0.9)])
-    with _dify_client(manager, retriever) as client:
-
-        def hit() -> dict:
-            return client.post("/retrieval", json=_body()).raise_for_status().json()["records"][0]
-
-        old = hit()
-        assert old["metadata"]["revision"] == first.manifest.kb_revision
-        assert old["content"] == doc.detail_payload["contrastive_trace"]
-        new = hit()
-        assert new["metadata"]["revision"] == "rev-next"
-        assert new["content"] == "New content"
-
-
-def test_retrieval_payload_builder(monkeypatch: pytest.MonkeyPatch) -> None:
-    monkeypatch.delenv("KNOWFLOW_KB_ID", raising=False)
-    with pytest.raises(ValueError, match="KNOWFLOW_KB_ID"):
-        build_search_payload({"query": "probe"})
-    monkeypatch.setenv("KNOWFLOW_KB_ID", "kb-test")
-    with pytest.raises(ValueError, match="filter"):
-        build_search_payload({"query": "probe", "facets": {"hidden": ["yes"]}})
-    assert build_search_payload(
+    # Payload builder exported for decoupled CLI load tests.
+    cue_payload = build_search_payload(
         {
             "query": "lock timeout",
             "profile": "precision",
@@ -860,10 +722,120 @@ def test_retrieval_payload_builder(monkeypatch: pytest.MonkeyPatch) -> None:
             "top_k": 3,
             "min_score": 0.0,
         }
-    ) == _body(query="lock timeout", threshold=0.55, kind=["walkthrough"], domains=["database"])
-    assert build_search_payload({"query": "lock", "profile": "recall", "top_k": 4}) == _body(
-        top_k=4
     )
+    assert cue_payload == {
+        "query": "lock timeout",
+        "mode": "cue",
+        "role": "",
+        "domains": ["database"],
+        "kinds": ["walkthrough"],
+        "top_k": 3,
+        "min_score": 0.55,
+    }
+    search_payload = build_search_payload({"query": "lock", "profile": "recall", "top_k": 4})
+    assert search_payload["mode"] == "search"
+    assert search_payload["min_score"] == 0.0
+
+
+def test_two_tier_adapter_entry_encoding_role_fallbacks_and_section() -> None:
+    docs = _sample_documents()
+    doc_wildcard = Document(
+        id="kb:ep-star",
+        title="Wildcard note fallback",
+        kind="walkthrough",
+        facets={"domains": ("systems",)},
+        detail_payload={"role_notes": {"*": "Wildcard guidance", "other": "Other note"}},
+    )
+    doc_strict_only = Document(
+        id="kb:ep-strict",
+        title="Strict role notes without default",
+        kind="walkthrough",
+        facets={"domains": ("systems",)},
+        detail_payload={"role_notes": {"reviewer_a": "Only reviewer_a note"}},
+    )
+    all_docs = [*docs, doc_wildcard, doc_strict_only]
+    handle = FakeSnapshotHandle(_sample_manifest(len(all_docs)), all_docs)
+    app = create_app(
+        FakeSnapshotManager(handle),
+        RecordingRetriever(),
+        adapters=load_adapters(["knowflow_kb.adapters.two_tier_kb"]),
+        start_watcher=False,
+    )
+
+    with TestClient(app) as client:
+        raw_res = client.get("/v1/kb/entries/kb:ep-089")
+        enc_res = client.get("/v1/kb/entries/kb%3Aep-089")
+        assert raw_res.status_code == 200
+        assert enc_res.status_code == 200
+        assert raw_res.json() == enc_res.json()
+
+        # 1. Exact role match returns only that role key.
+        exact = client.get("/v1/kb/entries/kb%3Aep-089", params={"role": "reviewer_a"}).json()
+        assert exact["entry"]["layer2_context"]["role_notes"] == {
+            "reviewer_a": "Point to transaction scope rather than dictating a full diff."
+        }
+
+        # 2. Missing role with "default" falls back to {"default": ...}.
+        fallback_default = client.get(
+            "/v1/kb/entries/kb:ep-089", params={"role": "unmatched_role"}
+        ).json()
+        assert fallback_default["entry"]["layer2_context"]["role_notes"] == {
+            "default": "General guidance: inspect write transaction scope before retries."
+        }
+
+        # 3. Missing role with "*" (and no "default") falls back to {"*": ...}.
+        fallback_star = client.get(
+            "/v1/kb/entries/kb:ep-star", params={"role": "unmatched_role"}
+        ).json()
+        assert fallback_star["entry"]["layer2_context"]["role_notes"] == {"*": "Wildcard guidance"}
+
+        # 4. Missing role without "default" or "*" returns {}.
+        fallback_empty = client.get(
+            "/v1/kb/entries/kb:ep-strict", params={"role": "unmatched_role"}
+        ).json()
+        assert fallback_empty["entry"]["layer2_context"]["role_notes"] == {}
+
+        # 5. Empty/omitted role returns all role_notes.
+        role_empty = client.get("/v1/kb/entries/kb:ep-089", params={"role": ""}).json()
+        assert set(role_empty["entry"]["layer2_context"]["role_notes"]) == {
+            "reviewer_a",
+            "reviewer_b",
+            "default",
+        }
+
+        # 6. Section projection: cue vs context vs all.
+        sec_cue = client.get("/v1/kb/entries/kb:ep-089", params={"section": "cue"}).json()
+        assert sec_cue["entry"]["layer1_cue"]["core_shift"] != ""
+        assert sec_cue["entry"]["layer2_context"] == {}
+
+        sec_ctx = client.get(
+            "/v1/kb/entries/kb:ep-089", params={"section": "context", "role": "reviewer_b"}
+        ).json()
+        assert sec_ctx["entry"]["layer1_cue"] == {}
+        assert sec_ctx["entry"]["layer2_context"]["trap_setup"] != ""
+        assert sec_ctx["entry"]["layer2_context"]["role_notes"] == {
+            "reviewer_b": "Penalize blind timeout increase; reward isolating I/O first."
+        }
+
+        # 7. Miss returns 200 OK with entry=null; invalid section returns 422.
+        miss_res = client.get("/v1/kb/entries/kb%3Adoes-not-exist")
+        assert miss_res.status_code == 200
+        assert miss_res.json()["entry"] is None
+
+        bad_sec = client.get("/v1/kb/entries/kb:ep-089", params={"section": "invalid"})
+        assert bad_sec.status_code == 422
+
+
+def test_two_tier_adapter_returns_503_when_no_snapshot_loaded() -> None:
+    app = create_app(
+        FakeSnapshotManager(active=None),
+        RecordingRetriever(),
+        adapters=load_adapters(["knowflow_kb.adapters.two_tier_kb"]),
+        start_watcher=False,
+    )
+    with TestClient(app) as client:
+        assert client.post("/v1/kb/search", json={"query": "hello"}).status_code == 503
+        assert client.get("/v1/kb/entries/kb:ep-089").status_code == 503
 
 
 def test_server_settings_from_env_and_secret_redaction(tmp_path: Path) -> None:
@@ -882,7 +854,7 @@ def test_server_settings_from_env_and_secret_redaction(tmp_path: Path) -> None:
         "KNOWFLOW_KB_LOCAL_FILES_ONLY": "true",
         "KNOWFLOW_KB_RERANKER": "fastembed",
         "KNOWFLOW_KB_RERANKER_MODEL": "custom-reranker",
-        "KNOWFLOW_KB_ADAPTERS": "knowflow_kb.adapters.dify, ",
+        "KNOWFLOW_KB_ADAPTERS": "knowflow_kb.adapters.two_tier_kb, ",
         "KNOWFLOW_KB_API_TOKEN_FILE": str(api_secret),
         "KNOWFLOW_KB_ADMIN_TOKEN": "admin-direct-secret",
         "KNOWFLOW_KB_MAX_CACHED_REVISIONS": "3",
@@ -902,7 +874,7 @@ def test_server_settings_from_env_and_secret_redaction(tmp_path: Path) -> None:
     assert settings.embedding_threads == 4
     assert settings.max_cached_revisions == 3
     assert settings.local_files_only is True
-    assert settings.adapters == ("knowflow_kb.adapters.dify",)
+    assert settings.adapters == ("knowflow_kb.adapters.two_tier_kb",)
     assert settings.api_token == "secret-api-value"
     assert settings.admin_token == "admin-direct-secret"
     assert settings.s3_secret_key == "secret-s3-value"
@@ -956,7 +928,7 @@ def test_cli_serve_overrides_and_subcommand_parsing(
             "--port",
             "8123",
             "--adapters",
-            "knowflow_kb.adapters.dify",
+            "knowflow_kb.adapters.two_tier_kb",
             "--embedder",
             "hashing",
             "--embedding-threads",
@@ -967,7 +939,7 @@ def test_cli_serve_overrides_and_subcommand_parsing(
     )
     assert exit_code == 0
     assert captured["settings"].snapshot_root == tmp_path
-    assert captured["settings"].adapters == ("knowflow_kb.adapters.dify",)
+    assert captured["settings"].adapters == ("knowflow_kb.adapters.two_tier_kb",)
     assert captured["settings"].embedder == "hashing"
     assert captured["settings"].embedding_threads == 4
     assert captured["run"] == {
@@ -1054,12 +1026,11 @@ def test_same_day_hash_inversion_rollback_and_real_e2e(
         poll_interval=0.0,
         embedder="hashing",
         reranker="none",
-        adapters=("knowflow_kb.adapters.dify",),
-        api_token="test-key",
+        adapters=("knowflow_kb.adapters.two_tier_kb",),
         enable_admin_reload=True,
     )
     app = create_app_from_settings(settings)
-    with TestClient(app, headers={"Authorization": "Bearer test-key"}) as client:
+    with TestClient(app) as client:
         ready = client.get("/readyz")
         assert ready.status_code == 200
         assert ready.json()["kb_revision"] == manifest_v1.kb_revision
@@ -1070,16 +1041,17 @@ def test_same_day_hash_inversion_rollback_and_real_e2e(
         assert "detail_payload" not in doc_search.json()["hits"][0]["document"]
 
         kb_search = client.post(
-            "/retrieval",
-            json=_body(
-                "kb-e2e", "SQLITE_BUSY timeout under concurrent workers", domains=["database"]
-            ),
+            "/v1/kb/search",
+            json={
+                "query": "SQLITE_BUSY timeout under concurrent workers",
+                "mode": "search",
+                "domains": ["database"],
+                "top_k": 3,
+                "min_score": 0.0,
+            },
         )
         assert kb_search.status_code == 200
-        record = kb_search.json()["records"][0]
-        assert record["metadata"]["document_id"] == "kb:ep-089"
-        assert record["metadata"]["revision"] == manifest_v1.kb_revision
-        assert record["content"] == base_docs[0].detail_payload["contrastive_trace"]
+        assert kb_search.json()["entries"][0]["entry_id"] == "kb:ep-089"
 
         assert cli.main(["status", "--snapshot-root", str(snap_root)]) == 0
         status_out = json.loads(capsys.readouterr().out)
@@ -1197,26 +1169,26 @@ def test_cli_pluggable_ingest_build_dense_decontam_and_eval_file_secrets(
     assert seen_guard_embedders[0] is not None
     assert seen_guard_embedders[0].dimension == 256
 
-    # Public excerpts preserve the exact ingested dialogue and omit private annotations.
+    # Verify ingested card's default role note survives `GET /v1/kb/entries/{id}?role=any_role`!
     app = create_app_from_settings(
         ServerSettings(
             snapshot_root=snap_root,
             poll_interval=0.0,
             embedder="hashing",
             reranker="none",
-            adapters=("knowflow_kb.adapters.dify",),
-            api_token="test-key",
+            adapters=("knowflow_kb.adapters.two_tier_kb",),
         )
     )
-    ingested = json.loads(ingested_jsonl.read_text(encoding="utf-8").splitlines()[0])
-    ingested_doc_id = ingested["id"]
-    assert ingested["detail_payload"]["role_notes"]["default"].strip()
-    with TestClient(app, headers={"Authorization": "Bearer test-key"}) as client:
-        result = client.post("/retrieval", json=_body("kb-cli", "SQLITE_BUSY concurrent writes"))
-        record = result.raise_for_status().json()["records"][0]
-        assert record["metadata"]["document_id"] == ingested_doc_id
-        assert record["content"] == ingested["detail_payload"]["contrastive_trace"]
-        assert "role_notes" not in result.text
+    ingested_doc_id = json.loads(ingested_jsonl.read_text(encoding="utf-8").splitlines()[0])["id"]
+    with TestClient(app) as client:
+        entry_resp = client.get(
+            f"/v1/kb/entries/{ingested_doc_id}",
+            params={"role": "arbitrary_consumer_role"},
+        )
+        assert entry_resp.status_code == 200
+        role_notes = entry_resp.json()["entry"]["layer2_context"]["role_notes"]
+        assert "default" in role_notes
+        assert role_notes["default"].strip() != ""
 
     # 3. `eval --load-test-url` resolves *_FILE token and supports both default and custom builder.
     token_file = tmp_path / "eval-api-token"
@@ -1279,8 +1251,7 @@ def test_cli_pluggable_ingest_build_dense_decontam_and_eval_file_secrets(
     assert recorded_load_calls[-1]["api_token"] == "file-loaded-bearer-token"
     assert recorded_load_calls[-1]["payloads"][0]["profile"] == "precision"
 
-    # The benchmark adapter supplies the collection without coupling the generic CLI.
-    monkeypatch.setenv("KNOWFLOW_KB_ID", "kb-cli")
+    # Custom adapter payload builder cleanly targets /v1/kb/search without coupling cli.py!
     assert (
         cli.main(
             [
@@ -1290,15 +1261,14 @@ def test_cli_pluggable_ingest_build_dense_decontam_and_eval_file_secrets(
                 "--load-test-url",
                 "http://127.0.0.1:8080",
                 "--endpoint",
-                "/retrieval",
+                "/v1/kb/search",
                 "--payload-builder",
-                "knowflow_kb.adapters.dify:build_search_payload",
+                "knowflow_kb.adapters.two_tier_kb:build_search_payload",
             ]
         )
         == 0
     )
     capsys.readouterr()
-    assert recorded_load_calls[-1]["endpoint"] == "/retrieval"
-    assert recorded_load_calls[-1]["payloads"][0] == _body(
-        "kb-cli", "SQLITE_BUSY concurrent writes transaction", threshold=0.55
-    )
+    assert recorded_load_calls[-1]["endpoint"] == "/v1/kb/search"
+    assert recorded_load_calls[-1]["payloads"][0]["mode"] == "cue"
+    assert recorded_load_calls[-1]["payloads"][0]["min_score"] == 0.55

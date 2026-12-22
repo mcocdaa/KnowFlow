@@ -103,14 +103,11 @@ FORBIDDEN_CONSUMER_TERMS: tuple[str, ...] = (
     "role_notes",
     "pymongo",
     "mongodb",
-    "/retrieval",
+    "/v1/kb/",
     "layer1_cue",
     "layer2_context",
     "codex_jsonl",
-    "dify",
-    "retrieval_setting",
-    "metadata_condition",
-    "knowledge_id",
+    "two_tier_kb",
     "director",
     "ingest-codex",
     "ingest_codex",
@@ -118,7 +115,7 @@ FORBIDDEN_CONSUMER_TERMS: tuple[str, ...] = (
 
 # Terms that require token-boundary matching to avoid false positives on
 # unrelated English words (e.g. "directory" must not trigger "director").
-_BOUNDARY_MATCH_TERMS = frozenset({"director", "dify"})
+_BOUNDARY_MATCH_TERMS = frozenset({"director"})
 _FORBIDDEN_TERM_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = tuple(
     (
         term,
@@ -285,10 +282,10 @@ def test_ast_import_guard_catches_evasion_patterns() -> None:
     """Self-test the AST import boundary scanner against relative & dynamic import patterns."""
     fake_server_file = PACKAGE_ROOT / "server" / "fake_probe.py"
     samples = [
-        ("from ..adapters import dify\n", "adapters"),
+        ("from ..adapters import two_tier_kb\n", "adapters"),
         ("from knowflow_kb import adapters\n", "adapters"),
         (
-            "import importlib\nimportlib.import_module('knowflow_kb.adapters.dify')\n",
+            "import importlib\nimportlib.import_module('knowflow_kb.adapters.two_tier_kb')\n",
             "adapters",
         ),
         (
@@ -310,9 +307,9 @@ def test_consumer_term_guard_matches_tokens_precisely() -> None:
     """Self-test the terminology scanner catches adapter/consumer terms without false positives."""
     assert not _find_consumer_term_violations("snapshot_directory = Path('/tmp')\n", "ok.py")
     assert _find_consumer_term_violations("role = 'director'\n", "bad1.py")
-    assert _find_consumer_term_violations("endpoint = '/retrieval'\n", "bad2.py")
+    assert _find_consumer_term_violations("endpoint = '/v1/kb/search'\n", "bad2.py")
     assert _find_consumer_term_violations("cmd = 'ingest-codex'\n", "bad3.py")
-    assert _find_consumer_term_violations("mod = 'knowflow_kb.adapters.dify'\n", "bad4.py")
+    assert _find_consumer_term_violations("mod = 'knowflow_kb.adapters.two_tier_kb'\n", "bad4.py")
 
 
 @pytest.mark.parametrize("layer", sorted(LAYER_FORBIDDEN_IMPORTS))
@@ -483,7 +480,7 @@ def test_k8s_base_manifests_valid_hardened_and_consumer_agnostic() -> None:
 
 
 def test_k8s_overlays_render_and_configure_storage_and_adapters() -> None:
-    """Verify bw-juicefs-rox and s3-pull overlays bind dify, knowflow-rag, and storage."""
+    """Verify bw-juicefs-rox and s3-pull overlays bind two_tier_kb, knowflow-rag, and storage."""
     bw_dir = K8S_ROOT / "overlays" / "bw-juicefs-rox"
     s3_dir = K8S_ROOT / "overlays" / "s3-pull"
     assert (K8S_ROOT / "README.md").is_file()
@@ -505,20 +502,6 @@ def test_k8s_overlays_render_and_configure_storage_and_adapters() -> None:
     secret_names = {d["metadata"]["name"] for d in secret_docs if d.get("kind") == "Secret"}
     assert {"knowflow-kb-secrets", "knowflow-kb-s3-secrets"}.issubset(secret_names)
 
-    for overlay_dir in (bw_dir, s3_dir):
-        cm = yaml.safe_load((overlay_dir / "configmap-patch.yaml").read_text())["data"]
-        assert cm["KNOWFLOW_KB_ADAPTERS"] == "knowflow_kb.adapters.dify"
-        assert cm["KNOWFLOW_KB_API_TOKEN_FILE"] == "/run/secrets/knowflow/api-token"
-        patch = yaml.safe_load((overlay_dir / "deployment-patch.yaml").read_text())
-        spec = patch["spec"]["template"]["spec"]
-        mounts = {m["name"]: m for m in spec["containers"][0]["volumeMounts"]}
-        assert mounts["knowflow-api-token"]["mountPath"] == "/run/secrets/knowflow"
-        assert mounts["knowflow-api-token"]["readOnly"] is True
-        secret = next(v for v in spec["volumes"] if v["name"] == "knowflow-api-token")["secret"]
-        assert secret["secretName"] == "knowflow-kb-secrets"
-        assert secret["items"] == [{"key": "api-token", "path": "api-token"}]
-        assert not secret.get("optional", False)
-
     if shutil.which("kubectl") is None:
         for overlay_dir in (bw_dir, s3_dir):
             for yaml_file in overlay_dir.glob("*.yaml"):
@@ -528,8 +511,7 @@ def test_k8s_overlays_render_and_configure_storage_and_adapters() -> None:
     # 1. Verify bw-juicefs-rox overlay
     bw_grouped = _by_kind(_render_kustomize_or_load_yaml(bw_dir))
     bw_cm = bw_grouped["ConfigMap"][0]["data"]
-    assert bw_cm["KNOWFLOW_KB_ADAPTERS"] == "knowflow_kb.adapters.dify"
-    assert bw_cm["KNOWFLOW_KB_API_TOKEN_FILE"] == "/run/secrets/knowflow/api-token"
+    assert bw_cm["KNOWFLOW_KB_ADAPTERS"] == "knowflow_kb.adapters.two_tier_kb"
     assert bw_cm["KNOWFLOW_KB_LOCAL_FILES_ONLY"] == "true"
     assert bw_cm["KNOWFLOW_KB_EMBEDDING_CACHE_DIR"] == "/data/kb/models"
 
@@ -557,7 +539,6 @@ def test_k8s_overlays_render_and_configure_storage_and_adapters() -> None:
     assert mounts_by_path["/data/kb/models"]["readOnly"] is True
 
     vols_by_name = {v["name"]: v for v in bw_pod_spec["volumes"]}
-    assert "secret" in vols_by_name["knowflow-api-token"]
     assert "persistentVolumeClaim" in vols_by_name["kb-snapshots"]
     assert "emptyDir" not in vols_by_name["kb-snapshots"]
     assert vols_by_name["kb-snapshots"]["persistentVolumeClaim"]["readOnly"] is True
@@ -566,7 +547,7 @@ def test_k8s_overlays_render_and_configure_storage_and_adapters() -> None:
     # 2. Verify s3-pull overlay
     s3_grouped = _by_kind(_render_kustomize_or_load_yaml(s3_dir))
     s3_cm = s3_grouped["ConfigMap"][0]["data"]
-    assert s3_cm["KNOWFLOW_KB_ADAPTERS"] == "knowflow_kb.adapters.dify"
+    assert s3_cm["KNOWFLOW_KB_ADAPTERS"] == "knowflow_kb.adapters.two_tier_kb"
     assert str(s3_cm["KNOWFLOW_KB_MAX_CACHED_REVISIONS"]) == "2"
     assert s3_cm["KNOWFLOW_KB_S3_ENDPOINT"] == (
         "http://seaweedfs-s3.seaweedfs.svc.cluster.local:8333"

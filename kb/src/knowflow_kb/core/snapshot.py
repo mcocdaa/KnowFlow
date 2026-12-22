@@ -17,7 +17,7 @@ import urllib.parse
 from collections import OrderedDict
 from collections.abc import Iterable, Iterator, Mapping, Sequence
 from collections.abc import Set as AbstractSet
-from contextlib import contextmanager, nullcontext
+from contextlib import contextmanager
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -171,15 +171,16 @@ def _parse_date_stamp(created_at: str) -> str:
     return datetime.now(UTC).strftime("%Y%m%d")
 
 
-def _content_digest(
+def _compute_revision_id(
     *,
     kb_id: str,
+    created_at: str,
     documents: Sequence[Document],
     embedding_model: str,
     embedding_dim: int,
     metadata: Mapping[str, Any],
 ) -> str:
-    """Hash all canonical snapshot inputs independently of the publication date."""
+    """Compute deterministic content-addressed revision ID ``rev-<YYYYMMDD>-<sha256[:12]>``."""
     hasher = hashlib.sha256()
     header = {
         "schema_version": SCHEMA_VERSION,
@@ -203,11 +204,8 @@ def _content_digest(
         ).encode("utf-8")
         hasher.update(encoded)
         hasher.update(b"\n")
-    return hasher.hexdigest()
-
-
-def _revision_id(created_at: str, digest: str) -> str:
-    return f"rev-{_parse_date_stamp(created_at)}-{digest[:12]}"
+    date_stamp = _parse_date_stamp(created_at)
+    return f"rev-{date_stamp}-{hasher.hexdigest()[:12]}"
 
 
 def _verify_revision_dir(revision_dir: Path, *, verify_checksums: bool = True) -> SnapshotManifest:
@@ -608,22 +606,6 @@ class ActiveSnapshot:
         for summary_json, detail_payload_json in rows:
             yield _deserialize_full_document(summary_json, detail_payload_json)
 
-    def _copy_matching_vectors(self, pending: dict[str, list[int]], destination: np.ndarray) -> int:
-        """Copy normalized rows while this snapshot owns the mmap. Read only L1 data."""
-        if self._vectors is None or not pending:
-            return 0
-        reused = 0
-        with self._borrow_conn() as conn:
-            for row, summary in conn.execute("SELECT row_id, summary_json FROM documents"):
-                text = _deserialize_summary_document(summary).indexable_text()
-                positions = pending.pop(text, None)
-                if positions:
-                    destination[positions] = self._vectors[row]
-                    reused += len(positions)
-                    if not pending:
-                        break
-        return reused
-
     def filter_doc_ids(
         self,
         kinds: Sequence[str] = (),
@@ -854,37 +836,6 @@ class SnapshotBuilder:
 
     def __init__(self, embedder: Embedder | None = None) -> None:
         self._embedder: Embedder = NullEmbedder() if embedder is None else embedder
-        self.last_build_stats: dict[str, Any] = {}
-
-    def _embed(self, texts: list[str], dimension: int) -> np.ndarray:
-        if not texts or not dimension:
-            return np.zeros((len(texts), dimension), dtype=np.float32)
-        vectors = _normalize_vectors(self._embedder.embed_documents(texts))
-        if vectors.shape != (len(texts), dimension):
-            raise ValueError(
-                f"Embedder returned vectors of shape {vectors.shape}, "
-                f"expected {(len(texts), dimension)}"
-            )
-        return vectors
-
-    def _incremental_vectors(
-        self, documents: Sequence[Document], dimension: int, base: ActiveSnapshot | None
-    ) -> tuple[np.ndarray, int, int]:
-        """Populate the new row order from matching texts and one batch of distinct misses."""
-        vectors = np.empty((len(documents), dimension), dtype=np.float32)
-        if not dimension or not documents:
-            return vectors, 0, 0
-        pending: dict[str, list[int]] = {}
-        for row, doc in enumerate(documents):
-            pending.setdefault(doc.indexable_text(), []).append(row)
-        reused = base._copy_matching_vectors(pending, vectors) if base is not None else 0
-        if pending:
-            fresh = self._embed(list(pending), dimension)
-            for positions, vector in zip(pending.values(), fresh, strict=True):
-                vectors[positions] = vector
-        if not np.isfinite(vectors).all():
-            raise ValueError("Non-finite snapshot vectors")
-        return vectors, reused, len(pending)
 
     def build(
         self,
@@ -895,10 +846,7 @@ class SnapshotBuilder:
         promote: bool = True,
         created_at: str | None = None,
         metadata: Mapping[str, Any] | None = None,
-        incremental: bool = False,
     ) -> SnapshotManifest:
-        """Build a complete replacement. Incremental mode only reuses compatible embeddings."""
-        self.last_build_stats = {}
         if not kb_id or not kb_id.strip():
             raise ValueError("kb_id must be a non-empty string")
 
@@ -923,91 +871,41 @@ class SnapshotBuilder:
         if "scoring" not in meta_dict:
             meta_dict["scoring"] = default_scoring_for_model(embedding_model).to_dict()
 
-        root = Path(output_root)
-        revisions_dir = root / REVISIONS_DIRNAME
-        previous = read_current_revision(root) if incremental else None
-        if incremental and previous is None and (root / CURRENT_POINTER_FILE).exists():
-            raise ValueError("Invalid empty CURRENT pointer")
-        vector_count = len(doc_list) if embedding_dim else 0
-        stats: dict[str, Any] = {
-            "incremental": incremental,
-            "base_revision": previous,
-            "entry_count": len(doc_list),
-            "reused_vectors": 0,
-            "embedded_vectors": 0,
-        }
-        if not incremental:
-            vectors = (
-                self._embed([doc.indexable_text() for doc in doc_list], embedding_dim)
-                if embedding_dim
-                else np.zeros((len(doc_list), 0), dtype=np.float32)
-            )
-            stats["embedded_vectors"] = vector_count
+        if embedding_dim > 0 and doc_list:
+            raw_vectors = self._embedder.embed_documents([doc.indexable_text() for doc in doc_list])
+            vectors = _normalize_vectors(raw_vectors)
+            if vectors.shape != (len(doc_list), embedding_dim):
+                raise ValueError(
+                    f"Embedder returned vectors of shape {vectors.shape}, "
+                    f"expected {(len(doc_list), embedding_dim)}"
+                )
+        else:
+            vectors = np.zeros((len(doc_list), embedding_dim), dtype=np.float32)
 
-        digest = _content_digest(
+        kb_revision = _compute_revision_id(
             kb_id=kb_id,
+            created_at=timestamp,
             documents=doc_list,
             embedding_model=embedding_model,
             embedding_dim=embedding_dim,
             metadata=meta_dict,
         )
-        kb_revision = _revision_id(timestamp, digest)
-        target_dir = revisions_dir / kb_revision
 
-        def finish(manifest: SnapshotManifest, *, no_change: bool = False) -> SnapshotManifest:
-            expected_revision = previous if no_change else kb_revision
-            if manifest.kb_revision != expected_revision:
-                raise ValueError("Snapshot manifest revision does not match target directory")
-            if incremental and (
-                manifest.kb_id != kb_id
-                or manifest.embedding_model != embedding_model
-                or manifest.embedding_dim != embedding_dim
-                or manifest.entry_count != len(doc_list)
-                or json.dumps(manifest.metadata, sort_keys=True)
-                != json.dumps(meta_dict, sort_keys=True)
-            ):
-                raise ValueError("Snapshot manifest does not match its content identity")
-            if promote and not no_change:
-                promote_revision(root, kb_revision)
-            self.last_build_stats = {**stats, "no_change": no_change}
-            return manifest
-
-        # Always verify CURRENT, even on a no-op or when a candidate already exists.
-        with (
-            ActiveSnapshot(revisions_dir / previous, verify_checksums=True)
-            if previous is not None
-            else nullcontext()
-        ) as base:
-            compatible = False
-            if base is not None:
-                prior = base.manifest
-                if prior.kb_revision != previous:
-                    raise ValueError("Snapshot manifest revision does not match CURRENT")
-                if _revision_id(prior.created_at, digest) == previous:
-                    stats["reused_vectors"] = vector_count
-                    return finish(prior, no_change=True)
-                compatible = (
-                    prior.kb_id == kb_id
-                    and prior.embedding_model == embedding_model
-                    and prior.embedding_dim == embedding_dim
-                )
-
-            if target_dir.is_dir():
-                with ActiveSnapshot(target_dir, verify_checksums=True) as existing:
-                    manifest = existing.manifest
-                if incremental:
-                    stats["reused_vectors"] = vector_count
-                return finish(manifest)
-
-            if incremental:
-                vectors, reused, embedded = self._incremental_vectors(
-                    doc_list, embedding_dim, base if compatible else None
-                )
-                stats.update(reused_vectors=reused, embedded_vectors=embedded)
-
+        root = Path(output_root)
+        revisions_dir = root / REVISIONS_DIRNAME
         revisions_dir.mkdir(parents=True, exist_ok=True)
         _chmod_best_effort(root, _DIR_MODE_ROX)
         _chmod_best_effort(revisions_dir, _DIR_MODE_ROX)
+        target_dir = revisions_dir / kb_revision
+
+        # Fast-path idempotency when identical content-addressed revision already exists.
+        if target_dir.is_dir():
+            with ActiveSnapshot(target_dir, verify_checksums=True) as existing:
+                manifest = existing.manifest
+            if promote:
+                promote_revision(root, kb_revision)
+            return manifest
+
         staging_dir = Path(tempfile.mkdtemp(prefix=f".staging-{kb_revision}-", dir=revisions_dir))
         try:
             sqlite_path = staging_dir / SQLITE_FILENAME
@@ -1064,7 +962,9 @@ class SnapshotBuilder:
             shutil.rmtree(staging_dir, ignore_errors=True)
             raise
 
-        return finish(manifest)
+        if promote:
+            promote_revision(root, kb_revision)
+        return manifest
 
     @staticmethod
     def _write_sqlite(db_path: Path, documents: Sequence[Document]) -> None:

@@ -15,9 +15,9 @@ COPY --from=ghcr.io/astral-sh/uv:0.11.19 /uv /bin/uv
 
 RUN uv venv /opt/venv
 
-# Install package dependencies (including PostgreSQL+pgvector backend) for Docker layer caching.
+# Install package dependencies first for better Docker layer caching.
 COPY pyproject.toml ./
-RUN uv pip install --python /opt/venv/bin/python --no-cache -r pyproject.toml --extra postgres
+RUN uv pip install --python /opt/venv/bin/python --no-cache -r pyproject.toml
 
 # Install knowflow-kb package (console script: /opt/venv/bin/knowflow-kb).
 COPY src ./src

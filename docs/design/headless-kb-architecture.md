@@ -12,9 +12,9 @@ Following Koala's development philosophy (minimalism, composable building blocks
 ```mermaid
 flowchart TD
     subgraph Outer["Pluggable Consumer Adapters (adapters/)"]
-        A1["adapters/dify (RouteAdapter + payload builder)"]
+        A1["adapters/two_tier_kb (RouteAdapter + payload builder)"]
         A2["adapters/codex_jsonl (DocumentSource factory)"]
-        A3["adapters/text_records (text and mapped JSONL)"]
+        A3["Future Adapters (Markdown, Git, API)"]
     end
 
     subgraph Runtime["Generic Application Layers"]
@@ -37,11 +37,9 @@ flowchart TD
 
     A1 --> P
     A1 --> S
-    A1 --> E
     A2 --> P
     A2 --> I
     A3 --> P
-    A3 --> I
     C --> Runtime
     S --> Core
     I --> Core
@@ -60,11 +58,11 @@ flowchart TD
 | **Evaluation** | `knowflow_kb.eval` | `core`, `httpx` (optional live load) | `server`, `adapters`, `fastapi`, `pymongo`, `bson` |
 | **Headless Server** | `knowflow_kb.server` | `core`, FastAPI, Pydantic, Uvicorn | Static imports or references to `adapters/*` (adapters are loaded dynamically via `KNOWFLOW_KB_ADAPTERS`) |
 | **CLI** | `knowflow_kb.cli` | `core`, `server`, `ingest`, `eval` | Static imports or references to concrete `adapters/*` (sources/adapters/payload-builders loaded via `importlib`) |
-| **Adapters** | `knowflow_kb.adapters.*` | `core`, `server`/`ingest`/`eval` public interfaces | `pymongo`, `bson`, legacy `backend` |
+| **Adapters** | `knowflow_kb.adapters.*` | `core`, `server`/`ingest` public interfaces | `pymongo`, `bson`, legacy `backend` |
 
 ---
 
-## 2. Indexed summaries and full `Document` content
+## 2. Generic Two-Tier `Document` Model
 
 Programmatic agents and retrieval pipelines benefit from separating **compact retrieval/cueing metadata (L1)** from **heavy full context (L2)**:
 
@@ -84,7 +82,7 @@ class Document:
 - **L1 Retrieval Surface (`title`, `kind`, `tags`, `facets`, `summary_fields`)**:
   - `Document.indexable_text()` deterministically concatenates `title`, `tags`, and non-empty `summary_fields` values in **sorted key order** (keys themselves are omitted to prevent schema-boilerplate anisotropy in embeddings).
   - `kind` (single scalar discriminator) and `facets` (`dict[str, tuple[str, ...]]`, multi-valued attributes using canonical plural keys such as `domains`, `languages`, `audiences`) support exact pre-filtering: **OR** within a facet key or `kinds` list, **AND** across `kinds` and distinct facet keys.
-  - `HybridRetriever.search()` batch-fetches compact L1 projections via `SnapshotHandle.get_documents_summary(doc_ids)` during ranking. The generic `POST /v1/documents/search` omits `detail_payload` by default (`include_detail=False`). The external retrieval adapter fetches the complete document for each returned hit under the same snapshot lease.
+  - `HybridRetriever.search()` batch-fetches compact L1 projections via `SnapshotHandle.get_documents_summary(doc_ids)` so L2 blobs are **never** deserialized on the search hot path; `POST /v1/documents/search` omits `detail_payload` by default (`include_detail=False`).
 - **L2 On-Demand Context (`detail_payload`, `metadata`)**:
   - Stored verbatim as JSON in the snapshot's read-only document table and materialized on demand via `SnapshotHandle.get_document(doc_id)`.
   - Consumer `RouteAdapter`s project `summary_fields` and `detail_payload` into consumer-specific response envelopes without leaking consumer field names into `core/`, `server/`, `ingest/`, `eval/`, or `cli.py`.
@@ -215,8 +213,6 @@ No KB snapshot or scoring change ships without passing the generic offline evalu
   - **Recall@1 / @3 / @5** and **MRR** across positive queries.
   - **Negative FPR @ threshold** (e.g. `0.55` in `precision` profile) and threshold sweeps (`0.40..0.70`) guarding proactive cueing against noise injection.
   - **Concurrent HTTP Load Harness** (`knowflow-kb eval --load-test-url ...`, defaulting to generic `/v1/documents/search` with optional `--payload-builder <module[:factory]>` for adapter endpoints): measures QPS, `by_profile` latency p50/p95/p99, and zero-error live atomic reload/rollback behavior.
-- A trusted [TOML manifest](../../kb/eval_fixtures/mixed/sources.toml) groups independent source factories and their options. Both `ingest` and `build` accept repeated `--manifest` arguments. The CLI resolves paths from each manifest, requires distinct group names, combines documents before filtering and rejects duplicate IDs across groups. An explicit JSONL export replaces its destination atomically. It reports per-group read and written counts. There is no ranking boost tied to source identity.
-- `text_records` ingests named text files and explicit string fields of JSONL exports. `codex_jsonl` is one additional source factory for structured dialogue. Treat excerpts as untrusted reference material. Only combine inputs with the same permitted readership, since filters do not enforce access control.
 - Pluggable offline ingestion composes via `knowflow-kb ingest --source <module[:factory]>` (zero hardcoded source adapters in `cli.py`), passing through sanitization, deduplication, and multi-stage decontamination (exact hash, bilingual n-gram, and optional dense cosine).
 
 ### Machine-Enforced Decoupling Invariants
@@ -241,20 +237,11 @@ Headless KnowFlow KB deploys as a stateless, CPU-only workload in its dedicated 
   - Probes: `startupProbe` & `livenessProbe` on `GET /healthz`, fast-fail `readinessProbe` on `GET /readyz` (gated on both snapshot verification and embedder warmup), plus `preStop: sleep 5` and `terminationGracePeriodSeconds: 30`.
   - `NetworkPolicy` restricting ingress on TCP `8080` to the `knowflow` namespace and namespaces labeled `knowflow.io/kb-access=allowed`, with egress allowed for cluster DNS (`53`) and standard in-cluster HTTP/embedding ports (`80, 443, 3000, 8000, 8080`).
 - **Storage & Adapter Overlays (Kustomize)**:
-  - **`overlays/bw-juicefs-rox/`** (air-gapped shared-filesystem cluster): Mounts shared `ReadOnlyMany` JuiceFS PVCs (`readOnly: true`) at `/data/kb/snapshots` and `/data/kb/models`, sets `KNOWFLOW_KB_LOCAL_FILES_ONLY=true`, `KNOWFLOW_KB_EMBEDDING_CACHE_DIR=/data/kb/models`, `HF_HUB_OFFLINE=1`, mounts the required read token via `KNOWFLOW_KB_API_TOKEN_FILE`, binds `KNOWFLOW_KB_ADAPTERS=knowflow_kb.adapters.dify`, exposes `Service/knowflow-rag.knowflow.svc.cluster.local:8080`, and tightens egress to in-cluster services + `seaweedfs:8333` only (zero internet egress).
-  - **`overlays/s3-pull/`** (SeaweedFS S3 / cross-cluster deployment): Syncs immutable snapshot revisions into pod-local `emptyDir` (`4Gi`) with bounded pruning (`KNOWFLOW_KB_MAX_CACHED_REVISIONS=2`), configures `HF_ENDPOINT=https://hf-mirror.com` (overridable to offline ROX model cache), mounts fail-closed `_FILE` Secrets for `KNOWFLOW_KB_API_TOKEN_FILE`, `KNOWFLOW_KB_S3_ACCESS_KEY_FILE`, and `KNOWFLOW_KB_S3_SECRET_KEY_FILE`, binds `KNOWFLOW_KB_ADAPTERS=knowflow_kb.adapters.dify`, and exposes `Service/knowflow-rag`.
+  - **`overlays/bw-juicefs-rox/`** (air-gapped shared-filesystem cluster): Mounts shared `ReadOnlyMany` JuiceFS PVCs (`readOnly: true`) at `/data/kb/snapshots` and `/data/kb/models`, sets `KNOWFLOW_KB_LOCAL_FILES_ONLY=true`, `KNOWFLOW_KB_EMBEDDING_CACHE_DIR=/data/kb/models`, `HF_HUB_OFFLINE=1`, binds `KNOWFLOW_KB_ADAPTERS=knowflow_kb.adapters.two_tier_kb`, exposes `Service/knowflow-rag.knowflow.svc.cluster.local:8080`, and tightens egress to in-cluster services + `seaweedfs:8333` only (zero internet egress).
+  - **`overlays/s3-pull/`** (SeaweedFS S3 / cross-cluster deployment): Syncs immutable snapshot revisions into pod-local `emptyDir` (`4Gi`) with bounded pruning (`KNOWFLOW_KB_MAX_CACHED_REVISIONS=2`), configures `HF_ENDPOINT=https://hf-mirror.com` (overridable to offline ROX model cache), mounts fail-closed `_FILE` Secrets for `KNOWFLOW_KB_API_TOKEN_FILE`, `KNOWFLOW_KB_S3_ACCESS_KEY_FILE`, and `KNOWFLOW_KB_S3_SECRET_KEY_FILE`, binds `KNOWFLOW_KB_ADAPTERS=knowflow_kb.adapters.two_tier_kb`, and exposes `Service/knowflow-rag`.
 - **Zero-Downtime Publish & Rollback Flow**:
-  1. Run `knowflow-kb build --manifest sources.toml --incremental --no-promote` with the complete input set and the applicable held-out files. Optional `ingest` exports generic documents for inspection. Every build checks all inputs against current sanitization and contamination rules. Missing files fail the build. Removing records from the supplied collection removes them from the new revision.
-  2. Incremental builds verify `CURRENT` and copy vectors for exact indexable text matches within a compatible KB, model ID and dimension. Only distinct misses need index embedding. Dense contamination checks run separately. An unchanged build reports `build.no_change` and leaves the revision pointers intact. Otherwise the builder produces a complete candidate under `revisions/rev-<YYYYMMDD>-<hash>/` with calibrated `manifest.json`. Pin embedding weights and preprocessing. If these change without a new model ID, rebuild under a fresh root.
+  1. Offline ingest job runs `knowflow-kb ingest --source <module[:factory]>` + sanitization/decontamination.
+  2. `knowflow-kb build --no-promote` produces `revisions/rev-<YYYYMMDD>-<hash>/` with `0o755`/`0o644` permissions and calibrated `manifest.json`.
   3. Offline `knowflow-kb eval` validates Recall@k, MRR, and Negative FPR against fixture and adversarial eval sets.
   4. `knowflow-kb promote` atomically updates `PREVIOUS` and `CURRENT` (or uploads to S3).
   5. All serving replicas detect `CURRENT` within `KNOWFLOW_KB_POLL_INTERVAL`, verify checksums off-path, atomically swap ref-counted `ActiveSnapshot`, and drain superseded handles with zero downtime. `knowflow-kb rollback` flips back to `PREVIOUS` instantaneously.
-
-## 8. External retrieval contract
-
-The consumer-facing adapter implements the [Dify External Knowledge API](https://docs.dify.ai/en/cloud/use-dify/knowledge/external-knowledge-api) through a single `POST /retrieval` operation. HTTP schema translation lives in `knowflow_kb.adapters.dify`. The generic route loader injects authentication, the snapshot manager and the retriever. Other services can implement this same profile without deploying Dify.
-
-- **Authorization.** The adapter refuses to register without an enabled Bearer dependency. Missing or incorrect credentials yield HTTP 401. The required `knowledge_id` must equal the active snapshot's `kb_id`. An unknown collection yields 404. The read token also grants access to internal document routes. Isolate snapshots and tokens by readership. For retrieval-only callers restrict upstream access to this operation and prevent direct access to the internal service.
-- **Retrieval.** Send a text `query` and `retrieval_setting` containing `top_k` (integer 1–8) and `score_threshold` (number 0–1). Positive thresholds use precision ranking, zero uses recall. A blank query or no match yields `{"records":[]}`. Omit `metadata_condition` for unfiltered queries. When set, it uses `logical_operator="and"` and one or two `conditions`. Each has a unique `name` (`kind` or `domains`), `comparison_operator="in"`, and a nonempty list of strings as `value`. Match any choice in each dimension and all requested dimensions. Unsupported conditions and malformed requests yield 422.
-- **Projection.** One snapshot lease covers ranking and detail lookup. Missing snapshots, missing matched documents and inconsistent revisions yield 503. Each record has `title`, numeric `score`, `content` and only `document_id`, `revision`, `source`, `kind`, `domains` in `metadata`. The text, JSONL and conversation sources publish their sanitized original excerpt. For generic documents the public text comes from `detail_payload.contrastive_trace`, `detail_payload.content`, `summary_fields.excerpt`, `summary_fields.content` or the title in that order. Only hashed excerpt locators with a line range and part number pass through to `source`. Other documents carry an empty source. Private notes, free-form setup text and arbitrary metadata are excluded. Supply public document IDs, titles, labels, domains and content at ingestion.
-- **Consumption and migration.** Clients keep selected chunks in a single review and resolve subsequent reads locally. A nonempty revision pins the review. Other providers can return unversioned records. There is no remote consumer read-by-ID operation. Update the provider and clients together in isolation. Verify the shared request and response contract, missing credentials, wrong collection, filters, empty results, exact excerpts, mixed sources and snapshot switching. Recalibrate score thresholds for each retrieval model before enabling consumers.

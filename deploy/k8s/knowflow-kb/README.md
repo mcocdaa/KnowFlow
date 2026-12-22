@@ -4,7 +4,7 @@ Stateless, CPU-only, multi-replica Kubernetes manifests for KnowFlow's decoupled
 
 - **Namespace**: `knowflow`
 - **Base Service DNS (generic, zero adapters)**: `http://knowflow-kb.knowflow.svc.cluster.local:8080`
-- **Overlay Consumer Service DNS (`dify` bound)**: `http://knowflow-rag.knowflow.svc.cluster.local:8080`
+- **Overlay Consumer Service DNS (`two_tier_kb` bound)**: `http://knowflow-rag.knowflow.svc.cluster.local:8080`
 - **HA Defaults**: `replicas: 2`, `RollingUpdate (maxUnavailable: 0, maxSurge: 1)`, `PodDisruptionBudget (minAvailable: 1)`, node anti-affinity + topology spread, non-root `UID 10001`, `readOnlyRootFilesystem: true`, `KNOWFLOW_KB_EMBEDDING_THREADS=2`, `startupProbe`/`livenessProbe` (`/healthz`), and warmup-gated `readinessProbe` (`/readyz`).
 
 ## 1. Build & Push Container Image
@@ -81,10 +81,10 @@ Always render and review manifests locally before deploying:
 # Generic base manifests (KNOWFLOW_KB_ADAPTERS="", Service/knowflow-kb)
 kubectl kustomize deploy/k8s/knowflow-kb/base
 
-# BW cluster shared JuiceFS ROX snapshots + offline ROX ONNX model cache + dify
+# BW cluster shared JuiceFS ROX snapshots + offline ROX ONNX model cache + two_tier_kb
 kubectl kustomize deploy/k8s/knowflow-kb/overlays/bw-juicefs-rox
 
-# Portable S3-pull overlay (SeaweedFS S3 + bounded 2-rev pruning + Secret mounts + dify)
+# Portable S3-pull overlay (SeaweedFS S3 + bounded 2-rev pruning + Secret mounts + two_tier_kb)
 kubectl kustomize deploy/k8s/knowflow-kb/overlays/s3-pull
 ```
 
@@ -98,8 +98,8 @@ kubectl kustomize deploy/k8s/knowflow-kb/overlays/s3-pull
   - `base/` allows cluster DNS (`53`), in-cluster HTTP/embedding ports (`80, 443, 3000, 8000, 8080`), and external HTTPS (`443`).
   - `overlays/bw-juicefs-rox/` tightens egress to DNS, in-cluster ports, and `seaweedfs:8333` only (zero unrestricted internet egress).
   - `overlays/s3-pull/` allows DNS, in-cluster ports, `seaweedfs:8333`, and HTTPS (`443`) for `HF_ENDPOINT=https://hf-mirror.com` or cross-cluster HTTPS object storage.
-- **API credentials for both overlays.** Provision `knowflow-kb-secrets` with a nonempty `api-token` key before rollout. The Secret is mounted read-only at `/run/secrets/knowflow/api-token` and loaded via `KNOWFLOW_KB_API_TOKEN_FILE`. A missing or blank token prevents startup. Use the first resource in [the example](overlays/s3-pull/secret-example.yaml) as a template. Only the S3 overlay also requires `knowflow-kb-s3-secrets` with `access-key` and `secret-key`.
-- **Consumer scope.** Both overlays expose the [Dify retrieval profile](../../../docs/design/headless-kb-architecture.md#8-external-retrieval-contract) on `POST /retrieval`. Set the caller's `knowledge_id` to the active snapshot's `--kb-id`. Keep snapshots and tokens separate for different reader groups. The same token permits internal document reads. For retrieval-only access enforce the method and path at a gateway and restrict direct service ingress to trusted callers. Kubernetes NetworkPolicy alone cannot limit HTTP paths. Use a trusted encrypted transport for credentials.
+- **Fail-closed `_FILE` Secrets (`overlays/s3-pull`)**:
+  Create `knowflow-kb-secrets` (`api-token`) and `knowflow-kb-s3-secrets` (`access-key`, `secret-key`) before applying (see `overlays/s3-pull/secret-example.yaml`). Passing an empty value `""` explicitly disables Bearer auth or selects unsigned S3 requests while keeping fail-closed protection against missing mounts.
 
 ## 5. Verify Service Health, Readiness & Load
 
@@ -110,20 +110,17 @@ curl -fsS http://knowflow-kb.knowflow.svc.cluster.local:8080/healthz
 # Readiness (200 OK only when snapshot is verified AND embedder warmup passed; 503 otherwise)
 curl -fsS http://knowflow-kb.knowflow.svc.cluster.local:8080/readyz
 
-# Generic document search smoke check on an isolated base without authentication
+# Generic document search smoke check (base or overlay)
 curl -fsS -X POST http://knowflow-kb.knowflow.svc.cluster.local:8080/v1/documents/search \
   -H 'Content-Type: application/json' \
   -d '{"query": "snapshot hot reload", "profile": "recall", "top_k": 3}'
 
-# Concurrent retrieval benchmark. Point the client at its own mounted token file.
-# KNOWFLOW_KB_ID applies only to the benchmark payload builder.
-KNOWFLOW_KB_ID=knowflow-main \
-KNOWFLOW_KB_API_TOKEN_FILE=/run/secrets/knowflow/api-token \
+# Concurrent HTTP load test (generic endpoint or adapter endpoint via --payload-builder)
 knowflow-kb eval \
   --cases ./queries.jsonl \
   --load-test-url http://knowflow-rag.knowflow.svc.cluster.local:8080 \
-  --endpoint /retrieval \
-  --payload-builder knowflow_kb.adapters.dify:build_search_payload
+  --endpoint /v1/kb/search \
+  --payload-builder knowflow_kb.adapters.two_tier_kb:build_search_payload
 ```
 
 When a new revision is promoted, every replica detects `CURRENT` within `KNOWFLOW_KB_POLL_INTERVAL` (default `2.0s`), validates SHA-256 checksums off the serving path, atomically swaps its ref-counted `ActiveSnapshot`, prunes old local revisions safely in `s3-pull` mode (`KNOWFLOW_KB_MAX_CACHED_REVISIONS=2`), and drains in-flight requests on the superseded handle before closing it.

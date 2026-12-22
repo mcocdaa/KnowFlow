@@ -85,15 +85,12 @@ def _snapshot_summary(manager: SnapshotManagerProtocol) -> dict[str, Any]:
         entry_count = int(raw_status["entry_count"])
 
     ready = bool(raw_status["ready"]) if "ready" in raw_status else (current is not None)
-    summary: dict[str, Any] = {
+    return {
         "kb_id": kb_id,
         "kb_revision": kb_revision,
         "entry_count": entry_count,
         "ready": ready,
     }
-    if raw_status.get("error"):
-        summary["error"] = str(raw_status["error"])
-    return summary
 
 
 def _check_embedder_compatibility(
@@ -250,13 +247,7 @@ def create_app(
     async def healthz() -> dict[str, Any]:
         summary = _snapshot_summary(manager)
         embedder_ready = bool(getattr(app.state, "embedder_ready", True))
-        return {
-            "status": "ok",
-            "kb_id": summary["kb_id"],
-            "kb_revision": summary["kb_revision"],
-            "entry_count": summary["entry_count"],
-            "ready": bool(summary["ready"]) and embedder_ready,
-        }
+        return {"status": "ok", **summary, "ready": bool(summary["ready"]) and embedder_ready}
 
     @app.get("/readyz", tags=["probes"])
     async def readyz() -> JSONResponse:
@@ -275,8 +266,6 @@ def create_app(
             "embedder_ready": embedder_ready,
             "embedder_compatible": embedder_compatible,
         }
-        if not is_ready and summary.get("error"):
-            payload["backend_error"] = summary["error"]
         if embedder_error is not None:
             payload["embedder_error"] = embedder_error
         if compat_warning is not None:
@@ -375,9 +364,7 @@ def create_app(
     @app.post("/v1/admin/reload", tags=["admin"], dependencies=[Depends(_require_admin_reload)])
     def admin_reload() -> dict[str, Any]:
         reloaded = bool(manager.reload())
-        summary = _snapshot_summary(manager)
-        summary.pop("error", None)
-        return {"reloaded": reloaded, **summary}
+        return {"reloaded": reloaded, **_snapshot_summary(manager)}
 
     for adapter in adapters:
         adapter.register(app, manager, retriever)
@@ -438,39 +425,28 @@ def create_app_from_settings(settings: ServerSettings) -> FastAPI:
     from knowflow_kb.core import (
         HybridRetriever,
         LocalDirSnapshotSource,
-        PostgresSnapshotManager,
         S3SnapshotSource,
         SnapshotManager,
     )
 
-    manager: SnapshotManagerProtocol
-    if settings.uses_postgres_backend:
-        manager = PostgresSnapshotManager(
-            dsn=str(settings.pg_dsn),
-            kb_id=str(settings.kb_id),
-            pool_min_size=settings.pg_pool_min_size,
-            pool_max_size=settings.pg_pool_max_size,
-            statement_timeout_ms=settings.pg_statement_timeout_ms,
+    manager_kwargs: dict[str, Any] = {
+        "snapshot_root": settings.snapshot_root,
+        "poll_interval_seconds": settings.poll_interval,
+    }
+    if settings.uses_s3_source:
+        manager_kwargs["source"] = S3SnapshotSource(
+            endpoint_url=str(settings.s3_endpoint),
+            bucket=str(settings.s3_bucket),
+            prefix=settings.s3_prefix,
+            access_key=settings.s3_access_key,
+            secret_key=settings.s3_secret_key,
+            region=settings.s3_region,
         )
+        manager_kwargs["max_cached_revisions"] = settings.max_cached_revisions
     else:
-        manager_kwargs: dict[str, Any] = {
-            "snapshot_root": settings.snapshot_root,
-            "poll_interval_seconds": settings.poll_interval,
-        }
-        if settings.uses_s3_source:
-            manager_kwargs["source"] = S3SnapshotSource(
-                endpoint_url=str(settings.s3_endpoint),
-                bucket=str(settings.s3_bucket),
-                prefix=settings.s3_prefix,
-                access_key=settings.s3_access_key,
-                secret_key=settings.s3_secret_key,
-                region=settings.s3_region,
-            )
-            manager_kwargs["max_cached_revisions"] = settings.max_cached_revisions
-        else:
-            manager_kwargs["source"] = LocalDirSnapshotSource(settings.snapshot_root)
+        manager_kwargs["source"] = LocalDirSnapshotSource(settings.snapshot_root)
 
-        manager = SnapshotManager(**manager_kwargs)
+    manager = SnapshotManager(**manager_kwargs)
     embedder = _build_embedder(settings)
     reranker = _build_reranker(settings)
     retriever = HybridRetriever(embedder=embedder, reranker=reranker)
