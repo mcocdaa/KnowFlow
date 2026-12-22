@@ -160,6 +160,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
     settings = ServerSettings.from_env()
     fields = (
+        "backend",
+        "kb_id",
         "snapshot_root",
         "host",
         "port",
@@ -479,6 +481,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("serve", help="Run the headless KnowFlow KB HTTP server")
+    p.add_argument("--backend", type=str, default=None)
+    p.add_argument("--kb-id", type=str, default=None)
     p.add_argument("--snapshot-root", type=Path, default=None)
     p.add_argument("--host", type=str, default=None)
     p.add_argument("--port", type=int, default=None)
