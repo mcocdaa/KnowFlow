@@ -29,7 +29,7 @@ flowchart LR
     UI["Web / Desktop UI"] --> AI["POST /api/v1/ai/search"]
     EXT["External Agent / Dify Caller"] --> RET["POST /api/v1/retrieval"]
 
-    AI --> SVC["RAGService (Single Retrieval Core)"]
+    AI --> SVC["RAGManager (Single Retrieval Core)"]
     RET --> AUTH["Read-only Token & Scope Gate"] --> SVC
 
     SVC --> LEX["Lexical Recall (Keyword / Metadata)"]
@@ -165,7 +165,7 @@ MongoDB 新增 `rag_chunks` 集合保存切片事实源：
 
 ### 3. 统一检索内核（对内对外单路径）
 
-新增单一服务层模块 `backend/managers/rag_manager.py`（提供 `RAGService`），收拢全部召回与排序逻辑：
+新增单一服务层模块 `backend/managers/rag_manager.py`（提供 `RAGManager`），收拢全部召回与排序逻辑：
 
 1. **范围与元数据预过滤**：先按调用方可见分类子树、`kind`、`domains` 收缩候选切片集。
 2. **双路混合召回**：词法匹配（正则/分词匹配标题、路径与正文）与向量余弦相似度召回并行执行。
@@ -173,8 +173,8 @@ MongoDB 新增 `rag_chunks` 集合保存切片事实源：
 
 对内与对外入口共享同一检索内核：
 
-- **对内入口（`POST /api/v1/ai/search`）**：由 `RAGService` 直接检索全库切片并按知识项聚合返回命中摘要与来源片段，取代前端仅传有限条目列表且不含文件正文的搜索模式。
-- **对外入口（`POST /api/v1/retrieval`）**：仅承担只读鉴权、集合到分类子树的映射、Dify 参数校验及最小字段投影，直接调用同一 `RAGService`。
+- **对内入口（`POST /api/v1/ai/search`）**：未传 `items` 时由 `RAGManager` 直接检索全库切片并按知识项聚合返回命中摘要与来源片段（传入 `items` 时保持兼容模式），取代前端仅传有限条目列表且不含文件正文的搜索模式。
+- **对外入口（`POST /api/v1/retrieval`）**：仅承担只读鉴权、集合到分类子树的映射、Dify 参数校验及最小字段投影，直接调用同一 `RAGManager`。
 
 ---
 

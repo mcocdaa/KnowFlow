@@ -30,8 +30,13 @@ VALID_VISIBILITIES = frozenset({"inherit", "public", "private"})
 
 
 def _normalize_visibility(raw: Any) -> str:
-    val = str(raw or "").strip().lower()
-    return val if val in VALID_VISIBILITIES else "inherit"
+    """未设置时继承分类策略；未知非空值按最小权限 fail-closed 收敛为 private。"""
+    if raw is None:
+        return "inherit"
+    val = str(raw).strip().lower()
+    if not val:
+        return "inherit"
+    return val if val in VALID_VISIBILITIES else "private"
 
 
 def _normalize_domains(raw: Any) -> list[str]:
@@ -81,8 +86,16 @@ class RAGManager:
         self._upload_dir_override = upload_dir
         self._chunk_max_chars = chunk_max_chars
         self._chunk_overlap = chunk_overlap
-        self._write_lock = asyncio.Lock()
+        self._item_locks: dict[str, asyncio.Lock] = {}
+        self._backfill_task: asyncio.Task[None] | None = None
         self._hooks_registered = False
+
+    def _item_lock(self, item_id: str) -> asyncio.Lock:
+        lock = self._item_locks.get(item_id)
+        if lock is None:
+            lock = asyncio.Lock()
+            self._item_locks[item_id] = lock
+        return lock
 
     @property
     def _db(self) -> DBManager:
@@ -101,16 +114,47 @@ class RAGManager:
         return self._embedder_instance
 
     async def initialize(self) -> None:
-        """注册生命周期钩子、载入已有向量索引并轻量补建缺失切片（不阻塞启动下载模型）。"""
+        """注册生命周期钩子、载入已有向量索引、快速补建文本切片并异步后台补算缺失向量。"""
         self._register_hooks()
         await self._load_index_from_db()
         await self._backfill_missing_items()
+        self._schedule_background_embed_backfill()
 
     def close(self) -> None:
+        if self._backfill_task is not None and not self._backfill_task.done():
+            self._backfill_task.cancel()
+        self._backfill_task = None
         if self._hooks_registered:
             hook_manager.unregister_by_module(self.__class__.__module__)
             self._hooks_registered = False
         self._vector_index.clear()
+
+    def _schedule_background_embed_backfill(self) -> None:
+        if not self.embedder.available:
+            return
+        if self._backfill_task is not None and not self._backfill_task.done():
+            return
+        self._backfill_task = asyncio.create_task(self._background_embed_backfill())
+
+    async def _background_embed_backfill(self) -> None:
+        try:
+            active_model = self.embedder.model_name
+            rows = await self._db.find(COLLECTION_CHUNKS)
+            stale_ids = sorted(
+                {
+                    str(row["item_id"])
+                    for row in rows
+                    if row.get("item_id") and (not row.get("embedding") or row.get("embedding_model") != active_model)
+                }
+            )
+            for item_id in stale_ids:
+                if not self.embedder.available:
+                    break
+                await self.sync_item(item_id, allow_embed=True)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            logger.warning("后台向量补齐中断: %s", exc)
 
     def _register_hooks(self) -> None:
         if self._hooks_registered:
@@ -168,114 +212,132 @@ class RAGManager:
         item_doc: dict[str, Any] | None = None,
         allow_embed: bool = True,
     ) -> ItemSyncStats:
-        """抽取并增量同步单个知识项的切片，按 (content_sha256, embedding_model) 复用已有向量。"""
-        if item_doc is None:
-            oid = parse_object_id(item_id)
-            if oid is None:
-                return ItemSyncStats(item_id=item_id)
-            item_doc = await self._db.find_one("items", {"_id": oid})
-        if not item_doc:
-            deleted = await self.delete_item(item_id)
-            return ItemSyncStats(item_id=item_id, deleted_chunks=deleted)
+        """按 item_id 串行化抽取与增量同步，原子 upsert 后裁剪多余切片，按内容指纹复用向量。"""
+        async with self._item_lock(item_id):
+            if item_doc is None:
+                oid = parse_object_id(item_id)
+                if oid is None:
+                    return ItemSyncStats(item_id=item_id)
+                item_doc = await self._db.find_one("items", {"_id": oid})
+            if not item_doc:
+                return await self._delete_item_unlocked(item_id)
 
-        key_dict = await self._get_key_dict()
-        sections, _ = extract_item_sections(item_doc, key_dict, self._upload_dir)
-        raw_chunks, item_revision = chunk_sections(
-            sections,
-            max_chars=self._chunk_max_chars,
-            overlap=self._chunk_overlap,
-        )
-
-        existing = await self._db.find(COLLECTION_CHUNKS, {"item_id": item_id})
-        active_model = self.embedder.model_name
-        reusable: dict[str, list[float]] = {}
-        for row in existing:
-            emb = row.get("embedding")
-            if emb and row.get("embedding_model") == active_model and row.get("content_sha256"):
-                reusable[str(row["content_sha256"])] = list(emb)
-
-        embeddings: list[list[float]] = [[] for _ in raw_chunks]
-        embed_models: list[str] = ["" for _ in raw_chunks]
-        to_embed_indices: list[int] = []
-        to_embed_texts: list[str] = []
-        reused = 0
-
-        for idx, chunk in enumerate(raw_chunks):
-            cached = reusable.get(chunk["content_sha256"])
-            if cached:
-                embeddings[idx] = cached
-                embed_models[idx] = active_model
-                reused += 1
-            else:
-                to_embed_indices.append(idx)
-                to_embed_texts.append(chunk["text"])
-
-        embedded = 0
-        if allow_embed and to_embed_texts and self.embedder.available:
-            matrix = await asyncio.to_thread(self.embedder.embed, to_embed_texts)
-            if matrix is not None and len(matrix) == len(to_embed_indices):
-                for pos, idx in enumerate(to_embed_indices):
-                    embeddings[idx] = [float(x) for x in matrix[pos]]
-                    embed_models[idx] = active_model
-                embedded = len(to_embed_indices)
-
-        now = datetime.now()
-        kind = derive_kind(item_doc)
-        category_name = str(item_doc.get("category_name") or "").strip()
-        title = str(item_doc.get("name") or "").strip()
-        domains = _normalize_domains(item_doc.get("rag_domains"))
-        visibility = _normalize_visibility(item_doc.get("rag_visibility"))
-
-        new_docs: list[dict[str, Any]] = []
-        for idx, chunk in enumerate(raw_chunks):
-            new_docs.append(
-                {
-                    "chunk_id": f"{item_id}:{idx}",
-                    "item_id": item_id,
-                    "chunk_index": idx,
-                    "category_name": category_name,
-                    "heading_path": chunk["heading_path"],
-                    "title": title,
-                    "source": chunk["source"],
-                    "kind": kind,
-                    "domains": domains,
-                    "rag_visibility": visibility,
-                    "text": chunk["text"],
-                    "content_sha256": chunk["content_sha256"],
-                    "item_revision": item_revision,
-                    "embedding": embeddings[idx],
-                    "embedding_model": embed_models[idx],
-                    "updated_at": now,
-                }
+            key_dict = await self._get_key_dict()
+            sections, _ = extract_item_sections(item_doc, key_dict, self._upload_dir)
+            raw_chunks, item_revision = chunk_sections(
+                sections,
+                max_chars=self._chunk_max_chars,
+                overlap=self._chunk_overlap,
             )
 
-        async with self._write_lock:
-            old_chunk_ids = [str(row["chunk_id"]) for row in existing if row.get("chunk_id")]
-            deleted = await self._db.delete_many(COLLECTION_CHUNKS, {"item_id": item_id})
-            if new_docs:
-                await self._db.insert_many(COLLECTION_CHUNKS, new_docs)
-            if old_chunk_ids:
-                self._vector_index.remove_many(old_chunk_ids)
+            existing = await self._db.find(COLLECTION_CHUNKS, {"item_id": item_id})
+            active_model = self.embedder.model_name
+            reusable: dict[str, list[float]] = {}
+            for row in existing:
+                emb = row.get("embedding")
+                if emb and row.get("embedding_model") == active_model and row.get("content_sha256"):
+                    reusable[str(row["content_sha256"])] = list(emb)
+
+            embeddings: list[list[float]] = [[] for _ in raw_chunks]
+            embed_models: list[str] = ["" for _ in raw_chunks]
+            to_embed_indices: list[int] = []
+            to_embed_texts: list[str] = []
+            reused = 0
+
+            for idx, chunk in enumerate(raw_chunks):
+                cached = reusable.get(chunk["content_sha256"])
+                if cached:
+                    embeddings[idx] = cached
+                    embed_models[idx] = active_model
+                    reused += 1
+                else:
+                    to_embed_indices.append(idx)
+                    to_embed_texts.append(chunk["text"])
+
+            embedded = 0
+            if allow_embed and to_embed_texts and self.embedder.available:
+                matrix = await asyncio.to_thread(self.embedder.embed, to_embed_texts)
+                if matrix is not None and len(matrix) == len(to_embed_indices):
+                    for pos, idx in enumerate(to_embed_indices):
+                        embeddings[idx] = [float(x) for x in matrix[pos]]
+                        embed_models[idx] = active_model
+                    embedded = len(to_embed_indices)
+
+            now = datetime.now()
+            kind = derive_kind(item_doc)
+            category_name = str(item_doc.get("category_name") or "").strip()
+            title = str(item_doc.get("name") or "").strip()
+            domains = _normalize_domains(item_doc.get("rag_domains"))
+            visibility = _normalize_visibility(item_doc.get("rag_visibility"))
+
+            new_docs: list[dict[str, Any]] = []
+            for idx, chunk in enumerate(raw_chunks):
+                new_docs.append(
+                    {
+                        "chunk_id": f"{item_id}:{idx}",
+                        "item_id": item_id,
+                        "chunk_index": idx,
+                        "category_name": category_name,
+                        "heading_path": chunk["heading_path"],
+                        "title": title,
+                        "source": chunk["source"],
+                        "kind": kind,
+                        "domains": domains,
+                        "rag_visibility": visibility,
+                        "text": chunk["text"],
+                        "content_sha256": chunk["content_sha256"],
+                        "item_revision": item_revision,
+                        "embedding": embeddings[idx],
+                        "embedding_model": embed_models[idx],
+                        "updated_at": now,
+                    }
+                )
+
+            # Upsert before pruning so concurrent readers never observe an empty window
+            # and DB failures never leave stale entries promoted into the vector index.
+            for idx, doc in enumerate(new_docs):
+                await self._db.replace_one(
+                    COLLECTION_CHUNKS,
+                    {"item_id": item_id, "chunk_index": idx},
+                    doc,
+                    upsert=True,
+                )
+            deleted = await self._db.delete_many(
+                COLLECTION_CHUNKS,
+                {"item_id": item_id, "chunk_index": {"$gte": len(new_docs)}},
+            )
+
+            new_ids = {doc["chunk_id"] for doc in new_docs}
+            stale_ids = [
+                str(row["chunk_id"]) for row in existing if row.get("chunk_id") and str(row["chunk_id"]) not in new_ids
+            ]
+            if stale_ids:
+                self._vector_index.remove_many(stale_ids)
             for doc in new_docs:
                 if doc["embedding"] and doc["embedding_model"]:
                     self._vector_index.upsert(doc["chunk_id"], doc["embedding"], doc["embedding_model"])
+                else:
+                    self._vector_index.remove_many([doc["chunk_id"]])
 
-        return ItemSyncStats(
-            item_id=item_id,
-            total_chunks=len(new_docs),
-            reused_chunks=reused,
-            embedded_chunks=embedded,
-            deleted_chunks=deleted,
-        )
+            return ItemSyncStats(
+                item_id=item_id,
+                total_chunks=len(new_docs),
+                reused_chunks=reused,
+                embedded_chunks=embedded,
+                deleted_chunks=deleted,
+            )
+
+    async def _delete_item_unlocked(self, item_id: str) -> ItemSyncStats:
+        existing = await self._db.find(COLLECTION_CHUNKS, {"item_id": item_id})
+        deleted = await self._db.delete_many(COLLECTION_CHUNKS, {"item_id": item_id})
+        old_ids = [str(row["chunk_id"]) for row in existing if row.get("chunk_id")]
+        if old_ids:
+            self._vector_index.remove_many(old_ids)
+        return ItemSyncStats(item_id=item_id, deleted_chunks=deleted)
 
     async def delete_item(self, item_id: str) -> int:
-        async with self._write_lock:
-            existing = await self._db.find(COLLECTION_CHUNKS, {"item_id": item_id})
-            deleted = await self._db.delete_many(COLLECTION_CHUNKS, {"item_id": item_id})
-            old_ids = [str(row["chunk_id"]) for row in existing if row.get("chunk_id")]
-            if old_ids:
-                self._vector_index.remove_many(old_ids)
-            return deleted
+        async with self._item_lock(item_id):
+            return (await self._delete_item_unlocked(item_id)).deleted_chunks
 
     async def reindex_all(self) -> dict[str, int]:
         items = await self._db.find("items")
@@ -382,10 +444,12 @@ class RAGManager:
             return []
 
         by_chunk_id = {str(row["chunk_id"]): row for row in candidates if row.get("chunk_id")}
+        vec_active = False
         vec_scores: dict[str, float] = {}
         if self._vector_index.size > 0 and self.embedder.available:
             q_mat = await asyncio.to_thread(self.embedder.embed, [cleaned_query])
             if q_mat is not None and len(q_mat) == 1:
+                vec_active = True
                 vec_hits = self._vector_index.search(
                     q_mat[0],
                     self.embedder.model_name,
@@ -402,9 +466,9 @@ class RAGManager:
                 str(row.get("title") or ""),
                 str(row.get("heading_path") or ""),
             )
-            if cid in vec_scores:
-                vec = vec_scores[cid]
-                if lex <= 0.0 and vec < 0.35:
+            if vec_active:
+                vec = vec_scores.get(cid, 0.0)
+                if lex <= 0.0 and vec < 0.45:
                     continue
                 score = max(0.0, min(1.0, 0.65 * vec + 0.35 * lex))
             else:

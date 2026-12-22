@@ -3,6 +3,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 import numpy as np
 import pytest
 from bson import ObjectId
@@ -66,9 +68,11 @@ class _FakeDB:
                         return False
                 elif val not in targets:
                     return False
-            else:
-                if val != cond:
+            elif isinstance(cond, dict) and "$gte" in cond:
+                if val is None or val < cond["$gte"]:
                     return False
+            elif val != cond:
+                return False
         return True
 
     async def find_one(self, collection: str, query: dict):
@@ -79,6 +83,17 @@ class _FakeDB:
 
     async def find(self, collection: str, query: dict | None = None, **kwargs):
         return [dict(doc) for doc in self.collections.get(collection, []) if self._matches(doc, query)]
+
+    async def replace_one(self, collection: str, query: dict, document: dict, upsert: bool = False) -> int:
+        rows = self.collections.setdefault(collection, [])
+        for idx, doc in enumerate(rows):
+            if self._matches(doc, query):
+                rows[idx] = dict(document)
+                return 1
+        if upsert:
+            rows.append(dict(document))
+            return 1
+        return 0
 
     async def insert_many(self, collection: str, documents: list[dict]) -> int:
         self.collections.setdefault(collection, []).extend(dict(doc) for doc in documents)
@@ -112,7 +127,32 @@ class TestExtractorsAndChunking:
         assert resolve_upload_file("safe.txt", upload_dir) == inside.resolve()
         assert resolve_upload_file(str(outside), upload_dir) is None
         assert resolve_upload_file("../secret.txt", upload_dir) is None
+        assert resolve_upload_file("../safe.txt", upload_dir) is None
         assert resolve_upload_file("link.txt", upload_dir) is None
+
+    def test_builtin_private_and_unknown_keys_never_indexed(self, tmp_path):
+        item = {
+            "name": "公开标题",
+            "summary": "绝密摘要-SUMMARY",
+            "content_text": "绝密正文-CONTENT",
+            "openclaw_summary": "绝密插件摘要-OC",
+            "orphan_legacy_attr": "未知历史字段-ORPHAN",
+            "allowed_attr": "公开扩展字段-OK",
+        }
+        key_dict = {
+            "summary": {"is_private": True},
+            "content_text": {"is_private": True},
+            "openclaw_summary": {"is_private": True},
+            "allowed_attr": {"is_private": False},
+        }
+        sections, _ = extract_item_sections(item, key_dict, tmp_path)
+        joined = "\n".join(s.text for s in sections)
+        assert "公开标题" in joined
+        assert "公开扩展字段-OK" in joined
+        assert "绝密摘要-SUMMARY" not in joined
+        assert "绝密正文-CONTENT" not in joined
+        assert "绝密插件摘要-OC" not in joined
+        assert "未知历史字段-ORPHAN" not in joined
 
     def test_markdown_extraction_ignores_fenced_headings_and_excludes_private_keys(self, tmp_path):
         upload_dir = tmp_path / "uploads"
@@ -188,6 +228,7 @@ class TestVectorIndexAndLexical:
         s_body = lexical_score("异步重试", "这里讲解异步重试细节", title="常规手册")
         s_miss = lexical_score("异步重试", "行政报销规定", title="行政制度")
         assert s_title > s_body > s_miss == 0.0
+        assert lexical_score("architecture", "系统架构设计文档") > 0.0
 
 
 @pytest.mark.asyncio
@@ -244,3 +285,64 @@ async def test_initialize_registers_hooks_and_close_cleans_up(tmp_path):
     finally:
         mgr.close()
     assert mgr._hooks_registered is False
+
+
+@pytest.mark.asyncio
+async def test_concurrent_sync_preserves_latest_private_visibility(tmp_path):
+    class _SlowFirstEmbedder(_FakeEmbedder):
+        def __init__(self) -> None:
+            super().__init__()
+            self.entered = asyncio.Event()
+            self.calls_count = 0
+
+        def embed(self, texts):
+            import time
+
+            self.calls_count += 1
+            if self.calls_count == 1:
+                time.sleep(0.15)
+            return super().embed(texts)
+
+    db = _FakeDB()
+    oid = ObjectId()
+    item_id = str(oid)
+    item = {
+        "_id": oid,
+        "name": "敏感指南",
+        "category_name": "eng",
+        "content_text": "异步重试细节",
+        "rag_visibility": "public",
+    }
+    db.collections["items"].append(item)
+    mgr = RAGManager(db=db, embedder=_SlowFirstEmbedder(), upload_dir=tmp_path)
+
+    async def slow_public() -> None:
+        await mgr.sync_item(item_id)
+
+    async def fast_private() -> None:
+        await asyncio.sleep(0.03)
+        item["rag_visibility"] = "private"
+        await mgr.sync_item(item_id)
+
+    await asyncio.gather(slow_public(), fast_private())
+    stored = db.collections[COLLECTION_CHUNKS]
+    assert stored and all(row["rag_visibility"] == "private" for row in stored)
+
+
+@pytest.mark.asyncio
+async def test_background_embed_backfill_upgrades_unembedded_chunks(tmp_path):
+    db = _FakeDB()
+    oid = ObjectId()
+    db.collections["items"].append({"_id": oid, "name": "存量手册", "category_name": "eng", "content_text": "异步重试"})
+    mgr = RAGManager(db=db, embedder=_FakeEmbedder("fake-v2"), upload_dir=tmp_path)
+    await mgr.initialize()
+    try:
+        assert mgr._backfill_task is not None
+        await asyncio.wait_for(mgr._backfill_task, timeout=2.0)
+        rows = db.collections[COLLECTION_CHUNKS]
+        assert len(rows) == 1
+        assert rows[0]["embedding_model"] == "fake-v2"
+        assert len(rows[0]["embedding"]) == 2
+        assert (await mgr.status())["vector_index_size"] == 1
+    finally:
+        mgr.close()

@@ -54,7 +54,7 @@ def _authenticate(
         return None
     matched_collections: dict[str, dict[str, Any]] | None = None
     for configured_token, collections in token_map.items():
-        if hmac.compare_digest(candidate, configured_token):
+        if hmac.compare_digest(candidate.encode("utf-8"), configured_token.encode("utf-8")):
             matched_collections = collections
     return matched_collections
 
@@ -100,14 +100,15 @@ def _parse_request_body(body: Any) -> _RetrievalParams:
         if isinstance(raw_k, bool) or not isinstance(raw_k, int) or not 1 <= raw_k <= MAX_TOP_K:
             raise ValueError(f"top_k must be an integer in [1, {MAX_TOP_K}]")
         raw_t = setting.get("score_threshold", 0.0)
-        if (
-            isinstance(raw_t, bool)
-            or not isinstance(raw_t, int | float)
-            or not math.isfinite(raw_t)
-            or not 0.0 <= float(raw_t) <= 1.0
-        ):
+        if isinstance(raw_t, bool) or not isinstance(raw_t, int | float):
             raise ValueError("score_threshold must be a finite number in [0, 1]")
-        top_k, threshold = raw_k, float(raw_t)
+        try:
+            threshold = float(raw_t)
+        except OverflowError:
+            raise ValueError("score_threshold must be a finite number in [0, 1]") from None
+        if not math.isfinite(threshold) or not 0.0 <= threshold <= 1.0:
+            raise ValueError("score_threshold must be a finite number in [0, 1]")
+        top_k = raw_k
 
     kinds, domains = _parse_metadata_condition(body.get("metadata_condition"))
     return _RetrievalParams(
@@ -135,7 +136,7 @@ async def external_retrieval(request: Request, rag_mgr: RAGManager = Depends(get
 
     try:
         params = _parse_request_body(body)
-    except ValueError as exc:
+    except (ValueError, OverflowError) as exc:
         return _error_response(422, str(exc))
 
     scope = authorized_collections.get(params.knowledge_id)

@@ -161,6 +161,20 @@ class DBManager:
         return result.modified_count
 
     @retry_on_connection_error
+    async def replace_one(
+        self,
+        collection: str,
+        query: dict[str, Any],
+        document: dict[str, Any],
+        upsert: bool = False,
+    ) -> int:
+        """
+        原子替换单个文档
+        """
+        result = await self.db[collection].replace_one(query, document, upsert=upsert)
+        return result.modified_count + (1 if result.upserted_id is not None else 0)
+
+    @retry_on_connection_error
     async def delete_one(self, collection: str, query: dict[str, Any]) -> int:
         """
         删除单个文档

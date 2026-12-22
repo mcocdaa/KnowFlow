@@ -58,6 +58,9 @@ class _MemDB:
                         return False
                 elif val not in targets:
                     return False
+            elif isinstance(cond, dict) and "$gte" in cond:
+                if val is None or val < cond["$gte"]:
+                    return False
             elif val != cond:
                 return False
         return True
@@ -70,6 +73,17 @@ class _MemDB:
 
     async def find(self, collection: str, query: dict | None = None, **kwargs):
         return [dict(doc) for doc in self.collections.get(collection, []) if self._matches(doc, query)]
+
+    async def replace_one(self, collection: str, query: dict, document: dict, upsert: bool = False) -> int:
+        rows = self.collections.setdefault(collection, [])
+        for idx, doc in enumerate(rows):
+            if self._matches(doc, query):
+                rows[idx] = dict(document)
+                return 1
+        if upsert:
+            rows.append(dict(document))
+            return 1
+        return 0
 
     async def insert_many(self, collection: str, documents: list[dict]) -> int:
         self.collections.setdefault(collection, []).extend(dict(doc) for doc in documents)
@@ -130,6 +144,14 @@ def setup_retrieval(tmp_path, monkeypatch):
         },
         {
             "_id": ObjectId(),
+            "name": "拼写错误私有项",
+            "category_name": "eng_backend",
+            "content_text": "超时重试拼写测试。",
+            "rag_visibility": "privat",
+            "rag_domains": ["backend"],
+        },
+        {
+            "_id": ObjectId(),
             "name": "显式公开笔记",
             "category_name": "private_notes",
             "content_text": "跨域公开超时重试清单。",
@@ -184,6 +206,15 @@ async def test_full_contract_scope_isolation_and_filters(setup_retrieval):
         ).status_code
         == 401
     )
+    # Non-ASCII Bearer token (Latin-1 bytes on the wire) must return 401 (never 500 TypeError)
+    assert (
+        client.post(
+            "/api/v1/retrieval",
+            headers=[(b"authorization", b"Bearer caf\xe9")],
+            json={"knowledge_id": "eng-kb", "query": "重试"},
+        ).status_code
+        == 401
+    )
 
     # 404 unauthorized collection for token_eng
     assert (
@@ -202,6 +233,7 @@ async def test_full_contract_scope_isolation_and_filters(setup_retrieval):
         {"knowledge_id": "eng-kb", "query": "重试", "retrieval_setting": {"top_k": 9}},
         {"knowledge_id": "eng-kb", "query": "重试", "retrieval_setting": {"top_k": True}},
         {"knowledge_id": "eng-kb", "query": "重试", "retrieval_setting": {"score_threshold": 1.2}},
+        {"knowledge_id": "eng-kb", "query": "重试", "retrieval_setting": {"score_threshold": 10**400}},
         {
             "knowledge_id": "eng-kb",
             "query": "重试",

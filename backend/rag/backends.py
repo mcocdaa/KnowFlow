@@ -6,6 +6,7 @@ from __future__ import annotations
 import logging
 import re
 import threading
+import time
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 
@@ -19,6 +20,52 @@ from .protocols import Embedder, RAGHit
 logger = logging.getLogger(__name__)
 _TOKEN_RE = re.compile(r"[A-Za-z0-9_]+|[\u4e00-\u9fff]+")
 _CJK_RE = re.compile(r"[\u4e00-\u9fff]+")
+_RETRY_COOLDOWN_SECONDS = 60.0
+
+BILINGUAL_SEARCH_ALIASES: tuple[tuple[tuple[str, ...], tuple[str, ...]], ...] = (
+    (("architecture", "arch"), ("架构", "架构设计")),
+    (("design", "specification", "spec"), ("设计", "说明书", "规格")),
+    (("standard", "standards", "r&d"), ("规范", "研发规范")),
+    (("skill", "skills"), ("技能", "SKILL")),
+    (("handbook", "manual", "guide"), ("手册", "指南")),
+    (("whitepaper",), ("白皮书",)),
+    (("product",), ("产品",)),
+    (("inference", "semantic", "offline"), ("推理", "语义", "离线")),
+    (("vector", "embedding", "fastembed"), ("向量", "向量检索")),
+    (("backend", "core"), ("后端", "核心")),
+    (("config", "configuration", "production"), ("配置", "生产环境")),
+    (("operations", "devops", "ops"), ("运维",)),
+    (("custom",), ("自定义",)),
+    (("attention", "paged", "memory"), ("注意力", "分页", "显存")),
+    (("pipeline", "kernel", "async"), ("流水线", "算子", "异步")),
+)
+
+
+def expand_bilingual_terms(query: str) -> list[str]:
+    """将中英文检索词双向扩展为同义词列表，使双语词法检索均可命中。"""
+    cleaned = query.strip()
+    if not cleaned:
+        return []
+    terms: list[str] = [cleaned]
+    lowered = cleaned.lower()
+    tokens = [tok for tok in re.split(r"[\s_\-./]+", lowered) if tok]
+    for en_group, zh_group in BILINGUAL_SEARCH_ALIASES:
+        en_matched = any(
+            lowered == en_kw
+            or (len(lowered) >= 3 and (lowered in en_kw or en_kw in lowered))
+            or any(tok == en_kw or (len(tok) >= 3 and tok in en_kw) for tok in tokens)
+            for en_kw in en_group
+        )
+        zh_matched = any(zh_kw in cleaned or cleaned in zh_kw for zh_kw in zh_group)
+        if en_matched:
+            for zh_kw in zh_group:
+                if zh_kw not in terms:
+                    terms.append(zh_kw)
+        if zh_matched:
+            for en_kw in en_group:
+                if en_kw not in terms:
+                    terms.append(en_kw)
+    return terms
 
 
 def _normalize_rows(matrix: np.ndarray) -> np.ndarray:
@@ -44,10 +91,13 @@ class NoopEmbedder:
 class FastEmbedEmbedder:
     """懒加载本地 fastembed 模型；不可用或离线失败时平滑降级为词法检索。"""
 
-    def __init__(self, model_name: str = "BAAI/bge-small-zh-v1.5") -> None:
+    def __init__(
+        self, model_name: str = "BAAI/bge-small-zh-v1.5", retry_cooldown_seconds: float = _RETRY_COOLDOWN_SECONDS
+    ) -> None:
         self._model_name = model_name
+        self._retry_cooldown = max(0.0, retry_cooldown_seconds)
         self._model = None
-        self._failed = False
+        self._retry_after = 0.0
         self._lock = threading.Lock()
 
     @property
@@ -56,21 +106,28 @@ class FastEmbedEmbedder:
 
     @property
     def available(self) -> bool:
-        return not self._failed
+        return self._model is not None or time.monotonic() >= self._retry_after
 
     def _ensure_model(self):
-        if self._model is not None or self._failed:
+        if self._model is not None:
             return self._model
+        if time.monotonic() < self._retry_after:
+            return None
         with self._lock:
-            if self._model is not None or self._failed:
+            if self._model is not None:
                 return self._model
+            if time.monotonic() < self._retry_after:
+                return None
             try:
                 from fastembed import TextEmbedding
 
                 self._model = TextEmbedding(model_name=self._model_name)
+                self._retry_after = 0.0
             except Exception as exc:
-                logger.warning("fastembed 初始化失败，降级为词法检索 (%s): %s", self._model_name, exc)
-                self._failed = True
+                logger.warning(
+                    "fastembed 初始化失败，冷却 %.0fs 后可重试 (%s): %s", self._retry_cooldown, self._model_name, exc
+                )
+                self._retry_after = time.monotonic() + self._retry_cooldown
                 return None
         return self._model
 
@@ -214,15 +271,7 @@ def _query_terms(query: str) -> list[str]:
     return list(dict.fromkeys(terms))
 
 
-def lexical_score(query: str, text: str, title: str = "", heading_path: str = "") -> float:
-    """中英文混合词法打分（短语命中 + 标题/章节加权 + CJK 二元词与英文 token 覆盖率），归一化到 [0, 1]。"""
-    q = query.lower().strip()
-    if not q:
-        return 0.0
-    body = text.lower()
-    head = f"{title} {heading_path}".lower()
-    combined = f"{head} {body}"
-
+def _single_lexical_score(q: str, combined: str, head: str, body: str) -> float:
     raw = 0.0
     if q in head:
         raw += 2.2
@@ -233,13 +282,28 @@ def lexical_score(query: str, text: str, title: str = "", heading_path: str = ""
     if terms:
         body_hits = sum(1 for term in terms if term in combined)
         head_hits = sum(1 for term in terms if term in head)
-        coverage = body_hits / len(terms)
-        head_cov = head_hits / len(terms)
-        raw += 1.8 * coverage + 0.8 * head_cov
+        raw += 1.8 * (body_hits / len(terms)) + 0.8 * (head_hits / len(terms))
 
     if raw <= 0.0:
         return 0.0
     return min(1.0, raw / (1.0 + raw))
+
+
+def lexical_score(query: str, text: str, title: str = "", heading_path: str = "") -> float:
+    """中英文混合词法打分（含双向同义词扩展、短语与标题/章节加权），归一化到 [0, 1]。"""
+    cleaned = query.strip()
+    if not cleaned:
+        return 0.0
+    body = text.lower()
+    head = f"{title} {heading_path}".lower()
+    combined = f"{head} {body}"
+
+    best = _single_lexical_score(cleaned.lower(), combined, head, body)
+    for variant in expand_bilingual_terms(cleaned)[1:]:
+        candidate = _single_lexical_score(variant.lower(), combined, head, body) * 0.92
+        if candidate > best:
+            best = candidate
+    return best
 
 
 def create_embedder_from_settings() -> Embedder:

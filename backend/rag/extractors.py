@@ -42,6 +42,7 @@ _TEXT_EXTENSIONS = frozenset(
     }
 )
 _CODE_EXTENSIONS = frozenset({".py", ".ts", ".tsx", ".js", ".jsx", ".sh", ".sql", ".css", ".html"})
+_BUILTIN_TEXT_FIELDS = ("name", "summary", "content_text")
 _SKIP_ATTR_KEYS = frozenset(
     {
         "_id",
@@ -71,7 +72,9 @@ def resolve_upload_file(file_path: Any, upload_dir: str | Path) -> Path | None:
         return None
     root = Path(upload_dir).resolve()
     raw = Path(file_path.strip())
-    candidates = [raw] if raw.is_absolute() else [root / raw, root / raw.name]
+    if not raw.is_absolute() and ".." in raw.parts:
+        return None
+    candidates = [raw] if raw.is_absolute() else [root / raw]
     for candidate in candidates:
         try:
             resolved = candidate.resolve(strict=True)
@@ -206,19 +209,19 @@ def extract_item_sections(
     sections: list[ExtractedSection] = []
 
     meta_lines: list[str] = []
-    name = str(item_doc.get("name") or "").strip()
-    if name:
-        meta_lines.append(name)
-    for field_name in ("summary", "content_text", "openclaw_summary"):
+    for field_name in _BUILTIN_TEXT_FIELDS:
+        key_def = key_dict.get(field_name)
+        if key_def is not None and key_def.get("is_private", False):
+            continue
         val = item_doc.get(field_name)
         if isinstance(val, str) and val.strip():
             meta_lines.append(val.strip())
 
     for key_name, val in item_doc.items():
-        if key_name in _SKIP_ATTR_KEYS or key_name in ("name", "summary", "content_text", "openclaw_summary"):
+        if key_name in _SKIP_ATTR_KEYS or key_name in _BUILTIN_TEXT_FIELDS:
             continue
         key_def = key_dict.get(key_name)
-        if key_def and key_def.get("is_private", False):
+        if key_def is None or key_def.get("is_private", False):
             continue
         text = _flatten_public_attr(val)
         if text:

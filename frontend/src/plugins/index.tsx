@@ -65,7 +65,7 @@ const RagRetrievalPluginWrapper: React.FC<PluginComponentProps> = ({ value, keyD
   const { locale } = useI18n();
   if (keyDefinition.name === 'rag_visibility') {
     const key = String(value || 'inherit').toLowerCase();
-    const info = RAG_VISIBILITY_LABELS[key] ?? RAG_VISIBILITY_LABELS.inherit;
+    const info = RAG_VISIBILITY_LABELS[key] ?? RAG_VISIBILITY_LABELS.private;
     return <Tag color={info.color}>{locale === 'zh' ? info.zh : info.en}</Tag>;
   }
   if (keyDefinition.name === 'rag_domains') {
