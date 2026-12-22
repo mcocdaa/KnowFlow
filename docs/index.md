@@ -65,6 +65,7 @@ docs/
 ├── architecture/               # 架构设计
 │   ├── tech-stack.md           # 技术栈
 │   ├── modules.md              # 模块划分
+│   ├── native-rag.md           # 原生 RAG 与外部检索
 │   ├── data-storage.md         # 数据存储
 │   └── flows.md                # 关键流程
 │
