@@ -1,0 +1,3 @@
+{"issue":{"title":"蓝鹭剧场换票后仍显示旧票二维码","body":"顾客换票成功，手机切到飞行模式后重新打开票夹，又看到旧票。"},"resolution":"复现时发现票夹恢复了离线缓存。联网下拉刷新后出现新座位，旧码没有恢复有效。","private":"OMIT_PRIVATE_NOTES"}
+{"issue":{"title":"地图图例打印成灰色","body":"彩色预览正常，打印设备自检色块也正常。"},"resolution":"系统打印对话框勾选了单色输出，关闭后图例恢复彩色。","owner":"synthetic@example.invalid"}
+{"issue":{"title":"Duplicate reminders after a calendar import","body":"Reopening a shared file created a second reminder for the same event."},"resolution":"Compare the event UID before saving a new alert. The importer had generated a fresh identifier each time.","internal_id":"DO_NOT_INDEX"}

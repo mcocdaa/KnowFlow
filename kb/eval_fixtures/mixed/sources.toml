@@ -1,0 +1,44 @@
+# Synthetic exports only. Paths are relative to this file.
+[sources.handbooks]
+source = "knowflow_kb.adapters.text_records"
+input = ["exchange.md", "captions.txt", "binding.md"]
+[sources.handbooks.options]
+format = "text"
+source_label = "handbooks"
+kind = "guide"
+
+[sources.tickets]
+source = "knowflow_kb.adapters.text_records"
+input = ["tickets.jsonl"]
+[sources.tickets.options]
+format = "jsonl"
+source_label = "tickets"
+kind = "issue"
+title_field = "issue.title"
+text_fields = "issue.body,resolution"
+domains = "support"
+
+[sources.reviews]
+source = "knowflow_kb.adapters.text_records"
+input = ["reviews.jsonl"]
+[sources.reviews.options]
+format = "jsonl"
+source_label = "reviews"
+kind = "review"
+title_field = "topic"
+text_fields = "before,after,review.reason"
+domains = "teaching"
+
+[sources.dialogues]
+source = "knowflow_kb.adapters.codex_jsonl"
+input = ["../codex_synthetic.jsonl"]
+
+[sources.evaluations]
+source = "knowflow_kb.adapters.text_records"
+input = ["evaluations.jsonl"]
+[sources.evaluations.options]
+format = "jsonl"
+source_label = "evaluations"
+kind = "experiment"
+text_fields = "observation,followup"
+title_field = "experiment"

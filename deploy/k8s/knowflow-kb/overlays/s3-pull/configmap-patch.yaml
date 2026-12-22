@@ -4,7 +4,7 @@ metadata:
   name: knowflow-kb-config
   namespace: knowflow
 data:
-  KNOWFLOW_KB_ADAPTERS: "knowflow_kb.adapters.two_tier_kb"
+  KNOWFLOW_KB_ADAPTERS: "knowflow_kb.adapters.dify"
   KNOWFLOW_KB_SNAPSHOT_ROOT: "/data/kb/snapshots"
   KNOWFLOW_KB_MAX_CACHED_REVISIONS: "2"
   KNOWFLOW_KB_S3_ENDPOINT: "http://seaweedfs-s3.seaweedfs.svc.cluster.local:8333"

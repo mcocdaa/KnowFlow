@@ -7,12 +7,15 @@ import importlib
 import json
 import logging
 import os
+import re
 import sys
-from collections.abc import Callable, Mapping, Sequence
+import tomllib
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
+from knowflow_kb.core.models import Document
 from knowflow_kb.core.protocols import DocumentSource
 from knowflow_kb.server.auth import resolve_secret
 from knowflow_kb.server.config import (
@@ -150,29 +153,6 @@ def _build_load_payloads(
     return [builder(case) for case in cases]
 
 
-def _run_ingest_pipeline(
-    documents: Any,
-    *,
-    sanitize: bool,
-    decontaminate_against: Sequence[Path],
-    embedder: Any = None,
-) -> tuple[list[Any], Any]:
-    from knowflow_kb.ingest import (
-        ContaminationGuard,
-        IngestPipeline,
-        TextSanitizer,
-        load_heldout_texts,
-    )
-
-    sanitizer = TextSanitizer() if sanitize else None
-    guard = None
-    if decontaminate_against:
-        heldout = load_heldout_texts(decontaminate_against)
-        dense_embedder = embedder if embedder is not None and embedder.dimension > 0 else None
-        guard = ContaminationGuard(heldout_texts=heldout, embedder=dense_embedder)
-    return IngestPipeline(sanitizer=sanitizer, contamination_guard=guard).process(documents)
-
-
 def _cmd_serve(args: argparse.Namespace) -> int:
     import uvicorn
 
@@ -180,6 +160,8 @@ def _cmd_serve(args: argparse.Namespace) -> int:
 
     settings = ServerSettings.from_env()
     fields = (
+        "backend",
+        "kb_id",
         "snapshot_root",
         "host",
         "port",
@@ -200,30 +182,112 @@ def _cmd_serve(args: argparse.Namespace) -> int:
     return 0
 
 
+def _ingest_sources(args: argparse.Namespace) -> dict[str, DocumentSource]:
+    """Load trusted source factories. Resolve manifest inputs relative to the manifest."""
+    if args.manifest is None:
+        if args.source is None:
+            from knowflow_kb.ingest import JsonlDocumentSource
+
+            return {"documents": JsonlDocumentSource(args.input)}
+        if not args.input:
+            raise ValueError("--input is required with --source")
+        options = _parse_key_value_options(args.source_opt)
+        return {args.source: _load_document_source(args.source, args.input, options)}
+
+    if args.input or args.source_opt:
+        raise ValueError("Specify inputs and options inside --manifest only")
+    sources: dict[str, DocumentSource] = {}
+    for manifest in args.manifest:
+        _load_manifest(manifest, sources)
+    return sources
+
+
+def _load_manifest(manifest: Path, sources: dict[str, DocumentSource]) -> None:
+    with manifest.open("rb") as stream:
+        data = tomllib.load(stream)
+    entries = data.get("sources")
+    if set(data) != {"sources"} or not isinstance(entries, dict) or not entries:
+        raise ValueError("Expected one or more [sources.NAME] tables")
+    for name, entry in entries.items():
+        if name in sources:
+            raise ValueError(f"Duplicate source group across manifests: {name}")
+        if (
+            not re.fullmatch(r"[A-Za-z0-9_-]{1,64}", name)
+            or not isinstance(entry, dict)
+            or set(entry) - {"source", "input", "options"}
+        ):
+            raise ValueError("Invalid source name, table or option in manifest")
+        spec = entry.get("source")
+        inputs = entry.get("input")
+        options = entry.get("options", {})
+        if (
+            not isinstance(spec, str)
+            or not spec.strip()
+            or not isinstance(inputs, list)
+            or not inputs
+            or not all(isinstance(p, str) and p.strip() for p in inputs)
+            or not isinstance(options, dict)
+            or not all(isinstance(v, str) for v in options.values())
+        ):
+            raise ValueError(f"Invalid source, input or options in sources.{name}")
+        paths = [manifest.parent / p for p in inputs]
+        sources[name] = _load_document_source(spec, paths, options)
+
+
+def _collect_documents(
+    args: argparse.Namespace, embedder: Any
+) -> tuple[list[Document], dict[str, Any], dict[str, dict[str, int]]]:
+    from knowflow_kb.ingest import (
+        ContaminationGuard,
+        IngestPipeline,
+        TextSanitizer,
+        load_heldout_texts,
+    )
+
+    sources = _ingest_sources(args)
+    counts = {name: {"read": 0, "written": 0} for name in sources}
+    owners: dict[str, str] = {}
+
+    def read_sources() -> Iterator[Document]:
+        for name, source in sources.items():
+            for doc in source.iter_documents():
+                owner = owners.setdefault(doc.id, name)
+                if owner != name:
+                    raise ValueError(f"Conflicting document ID across {owner} and {name}")
+                counts[name]["read"] += 1
+                yield doc
+
+    sanitizer = None if args.no_sanitize else TextSanitizer()
+    guard = None
+    if args.decontaminate_against:
+        heldout = load_heldout_texts(args.decontaminate_against)
+        dense_embedder = embedder if embedder is not None and embedder.dimension > 0 else None
+        guard = ContaminationGuard(heldout_texts=heldout, embedder=dense_embedder)
+    documents, result = IngestPipeline(sanitizer=sanitizer, contamination_guard=guard).process(
+        read_sources()
+    )
+    for doc in documents:
+        counts[owners[doc.id]]["written"] += 1
+    return documents, result.to_dict(), counts
+
+
 def _cmd_ingest(args: argparse.Namespace) -> int:
     from knowflow_kb.ingest import write_documents_jsonl
 
-    options = _parse_key_value_options(args.source_opt)
-    source = _load_document_source(args.source, args.input, options)
     use_embedder = bool(args.decontaminate_against) and args.embedder != "none"
     embedder = _create_cli_embedder(args) if use_embedder else None
     try:
-        documents, ingest_result = _run_ingest_pipeline(
-            source.iter_documents(),
-            sanitize=not args.no_sanitize,
-            decontaminate_against=args.decontaminate_against,
-            embedder=embedder,
-        )
+        documents, ingest_result, counts = _collect_documents(args, embedder)
         written = write_documents_jsonl(documents, args.output)
     finally:
         _close_if_supported(embedder)
 
     _emit_json(
         {
-            "source": args.source,
+            **({"sources": counts} if args.manifest else {"source": args.source}),
             "output": str(args.output),
             "written": written,
-            "ingest": ingest_result.to_dict(),
+            "ingest": ingest_result,
         }
     )
     return 0
@@ -231,21 +295,17 @@ def _cmd_ingest(args: argparse.Namespace) -> int:
 
 def _cmd_build(args: argparse.Namespace) -> int:
     from knowflow_kb.core import SnapshotBuilder
-    from knowflow_kb.ingest import JsonlDocumentSource
 
     embedder = _create_cli_embedder(args)
     try:
-        documents, ingest_result = _run_ingest_pipeline(
-            JsonlDocumentSource(args.input).iter_documents(),
-            sanitize=not args.no_sanitize,
-            decontaminate_against=args.decontaminate_against,
-            embedder=embedder,
-        )
-        manifest = SnapshotBuilder(embedder=embedder).build(
+        documents, ingest_result, counts = _collect_documents(args, embedder)
+        builder = SnapshotBuilder(embedder=embedder)
+        manifest = builder.build(
             documents,
             output_root=args.output_root,
             kb_id=args.kb_id,
             promote=not args.no_promote,
+            incremental=args.incremental,
         )
     finally:
         _close_if_supported(embedder)
@@ -253,8 +313,10 @@ def _cmd_build(args: argparse.Namespace) -> int:
     _emit_json(
         {
             "manifest": manifest.to_dict(),
-            "ingest": ingest_result.to_dict(),
-            "promoted": not args.no_promote,
+            "ingest": ingest_result,
+            **({"sources": counts} if args.manifest else {}),
+            **({"build": builder.last_build_stats} if args.incremental else {}),
+            "promoted": not args.no_promote and not builder.last_build_stats["no_change"],
         }
     )
     return 0
@@ -419,6 +481,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("serve", help="Run the headless KnowFlow KB HTTP server")
+    p.add_argument("--backend", type=str, default=None)
+    p.add_argument("--kb-id", type=str, default=None)
     p.add_argument("--snapshot-root", type=Path, default=None)
     p.add_argument("--host", type=str, default=None)
     p.add_argument("--port", type=int, default=None)
@@ -432,8 +496,15 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(handler=_cmd_serve)
 
     p = sub.add_parser("ingest", help="Ingest from a pluggable DocumentSource into generic JSONL")
-    p.add_argument("--source", type=str, required=True)
-    p.add_argument("--input", type=Path, nargs="+", required=True)
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--source", type=str)
+    source.add_argument(
+        "--manifest",
+        type=Path,
+        action="append",
+        help="Trusted TOML with [sources.NAME] tables (repeatable)",
+    )
+    p.add_argument("--input", type=Path, nargs="+")
     p.add_argument("--output", type=Path, required=True)
     p.add_argument("--source-opt", action="append", default=[])
     p.add_argument("--decontaminate-against", type=Path, nargs="*", default=[])
@@ -441,15 +512,27 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--no-sanitize", action="store_true")
     p.set_defaults(handler=_cmd_ingest)
 
-    p = sub.add_parser("build", help="Build an immutable snapshot from generic Documents JSONL")
-    p.add_argument("--input", type=Path, nargs="+", required=True)
+    p = sub.add_parser("build", help="Build an immutable snapshot from a complete source set")
+    source = p.add_mutually_exclusive_group(required=True)
+    source.add_argument("--input", type=Path, nargs="+", help="Generic Documents JSONL")
+    source.add_argument(
+        "--manifest",
+        type=Path,
+        action="append",
+        help="Trusted TOML with [sources.NAME] tables (repeatable)",
+    )
+    p.add_argument(
+        "--incremental",
+        action="store_true",
+        help="Reuse unchanged index vectors from CURRENT. Omitted records are removed.",
+    )
     p.add_argument("--output-root", type=Path, required=True)
     p.add_argument("--kb-id", type=str, required=True)
     _add_embedding_args(p, default_embedder=DEFAULT_EMBEDDER)
     p.add_argument("--decontaminate-against", type=Path, nargs="*", default=[])
     p.add_argument("--no-sanitize", action="store_true")
     p.add_argument("--no-promote", action="store_true")
-    p.set_defaults(handler=_cmd_build)
+    p.set_defaults(handler=_cmd_build, source=None, source_opt=[])
 
     p = sub.add_parser("eval", help="Run offline RAG eval and optional HTTP load test")
     p.add_argument("--snapshot-root", type=Path, default=None)

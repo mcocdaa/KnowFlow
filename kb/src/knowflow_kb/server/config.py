@@ -9,6 +9,7 @@ from pathlib import Path
 
 from knowflow_kb.server.auth import resolve_secret
 
+DEFAULT_BACKEND = "snapshot"
 DEFAULT_SNAPSHOT_ROOT = Path("snapshots")
 DEFAULT_POLL_INTERVAL = 2.0
 DEFAULT_EMBEDDER = "fastembed"
@@ -17,6 +18,9 @@ DEFAULT_EMBEDDING_THREADS = 2
 DEFAULT_RERANKER = "none"
 DEFAULT_MAX_CACHED_REVISIONS = 2
 DEFAULT_S3_REGION = "us-east-1"
+DEFAULT_PG_POOL_MIN_SIZE = 1
+DEFAULT_PG_POOL_MAX_SIZE = 8
+DEFAULT_PG_STATEMENT_TIMEOUT_MS = 2500
 DEFAULT_HOST = "0.0.0.0"
 DEFAULT_PORT = 8080
 
@@ -24,7 +28,10 @@ MIN_PORT = 1
 MAX_PORT = 65535
 MIN_EMBEDDING_THREADS = 1
 MIN_CACHED_REVISIONS = 1
+MIN_PG_POOL_SIZE = 1
+MIN_PG_STATEMENT_TIMEOUT_MS = 1
 
+SUPPORTED_BACKENDS = frozenset({"snapshot", "postgres"})
 SUPPORTED_EMBEDDERS = frozenset({"fastembed", "openai_http", "hashing", "none"})
 SUPPORTED_RERANKERS = frozenset({"none", "fastembed"})
 
@@ -83,6 +90,12 @@ def _optional_path(raw: str | None) -> Path | None:
 class ServerSettings:
     """Immutable runtime settings for the headless KnowFlow KB HTTP server."""
 
+    backend: str = DEFAULT_BACKEND
+    pg_dsn: str | None = field(default=None, repr=False)
+    kb_id: str | None = None
+    pg_pool_min_size: int = DEFAULT_PG_POOL_MIN_SIZE
+    pg_pool_max_size: int = DEFAULT_PG_POOL_MAX_SIZE
+    pg_statement_timeout_ms: int = DEFAULT_PG_STATEMENT_TIMEOUT_MS
     snapshot_root: Path = DEFAULT_SNAPSHOT_ROOT
     poll_interval: float = DEFAULT_POLL_INTERVAL
     embedder: str = DEFAULT_EMBEDDER
@@ -109,6 +122,39 @@ class ServerSettings:
     port: int = DEFAULT_PORT
 
     def __post_init__(self) -> None:
+        backend = self.backend.strip().lower()
+        if backend not in SUPPORTED_BACKENDS:
+            raise ValueError(
+                f"Unsupported backend {self.backend!r}; expected one of "
+                f"{sorted(SUPPORTED_BACKENDS)}"
+            )
+        object.__setattr__(self, "backend", backend)
+        object.__setattr__(self, "pg_dsn", _optional_str(self.pg_dsn))
+        object.__setattr__(self, "kb_id", _optional_str(self.kb_id))
+
+        if self.pg_pool_min_size < MIN_PG_POOL_SIZE:
+            raise ValueError(
+                f"pg_pool_min_size must be >= {MIN_PG_POOL_SIZE}, got {self.pg_pool_min_size}"
+            )
+        if self.pg_pool_max_size < self.pg_pool_min_size:
+            raise ValueError(
+                f"pg_pool_max_size ({self.pg_pool_max_size}) must be >= "
+                f"pg_pool_min_size ({self.pg_pool_min_size})"
+            )
+        if self.pg_statement_timeout_ms < MIN_PG_STATEMENT_TIMEOUT_MS:
+            raise ValueError(
+                f"pg_statement_timeout_ms must be >= {MIN_PG_STATEMENT_TIMEOUT_MS}, "
+                f"got {self.pg_statement_timeout_ms}"
+            )
+        if backend == "postgres":
+            if not self.pg_dsn:
+                raise ValueError(
+                    "KNOWFLOW_KB_PG_DSN (or KNOWFLOW_KB_PG_DSN_FILE) is required "
+                    "when KNOWFLOW_KB_BACKEND=postgres"
+                )
+            if not self.kb_id:
+                raise ValueError("KNOWFLOW_KB_ID is required when KNOWFLOW_KB_BACKEND=postgres")
+
         object.__setattr__(self, "snapshot_root", Path(self.snapshot_root))
         if self.embedding_cache_dir is not None:
             object.__setattr__(self, "embedding_cache_dir", Path(self.embedding_cache_dir))
@@ -148,6 +194,11 @@ class ServerSettings:
         object.__setattr__(self, "adapters", cleaned_adapters)
 
     @property
+    def uses_postgres_backend(self) -> bool:
+        """Return ``True`` when the PostgreSQL snapshot backend is selected."""
+        return self.backend == "postgres"
+
+    @property
     def uses_s3_source(self) -> bool:
         """Return ``True`` when S3 snapshot sync is configured."""
         return bool(self.s3_endpoint and self.s3_bucket)
@@ -166,6 +217,28 @@ class ServerSettings:
         snapshot_root_raw = _optional_str(source.get("KNOWFLOW_KB_SNAPSHOT_ROOT"))
 
         return cls(
+            backend=_optional_str(source.get("KNOWFLOW_KB_BACKEND")) or DEFAULT_BACKEND,
+            pg_dsn=resolve_secret(
+                "KNOWFLOW_KB_PG_DSN",
+                "KNOWFLOW_KB_PG_DSN_FILE",
+                env=source,
+            ),
+            kb_id=_optional_str(source.get("KNOWFLOW_KB_ID")),
+            pg_pool_min_size=_parse_int(
+                source.get("KNOWFLOW_KB_PG_POOL_MIN_SIZE"),
+                default=DEFAULT_PG_POOL_MIN_SIZE,
+                env_var="KNOWFLOW_KB_PG_POOL_MIN_SIZE",
+            ),
+            pg_pool_max_size=_parse_int(
+                source.get("KNOWFLOW_KB_PG_POOL_MAX_SIZE"),
+                default=DEFAULT_PG_POOL_MAX_SIZE,
+                env_var="KNOWFLOW_KB_PG_POOL_MAX_SIZE",
+            ),
+            pg_statement_timeout_ms=_parse_int(
+                source.get("KNOWFLOW_KB_PG_STATEMENT_TIMEOUT_MS"),
+                default=DEFAULT_PG_STATEMENT_TIMEOUT_MS,
+                env_var="KNOWFLOW_KB_PG_STATEMENT_TIMEOUT_MS",
+            ),
             snapshot_root=(
                 Path(snapshot_root_raw) if snapshot_root_raw is not None else DEFAULT_SNAPSHOT_ROOT
             ),
@@ -242,11 +315,15 @@ class ServerSettings:
 
 
 __all__ = [
+    "DEFAULT_BACKEND",
     "DEFAULT_EMBEDDER",
     "DEFAULT_EMBEDDING_MODEL",
     "DEFAULT_EMBEDDING_THREADS",
     "DEFAULT_HOST",
     "DEFAULT_MAX_CACHED_REVISIONS",
+    "DEFAULT_PG_POOL_MAX_SIZE",
+    "DEFAULT_PG_POOL_MIN_SIZE",
+    "DEFAULT_PG_STATEMENT_TIMEOUT_MS",
     "DEFAULT_POLL_INTERVAL",
     "DEFAULT_PORT",
     "DEFAULT_RERANKER",
@@ -255,7 +332,10 @@ __all__ = [
     "MAX_PORT",
     "MIN_CACHED_REVISIONS",
     "MIN_EMBEDDING_THREADS",
+    "MIN_PG_POOL_SIZE",
+    "MIN_PG_STATEMENT_TIMEOUT_MS",
     "MIN_PORT",
+    "SUPPORTED_BACKENDS",
     "SUPPORTED_EMBEDDERS",
     "SUPPORTED_RERANKERS",
     "ServerSettings",

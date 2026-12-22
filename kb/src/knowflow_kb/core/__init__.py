@@ -35,6 +35,14 @@ from knowflow_kb.core.models import (
     SnapshotManifest,
     default_scoring_for_model,
 )
+from knowflow_kb.core.postgres_snapshot import (
+    DEFAULT_PG_POOL_MAX_SIZE,
+    DEFAULT_PG_POOL_MIN_SIZE,
+    DEFAULT_PG_STATEMENT_TIMEOUT_MS,
+    EMPTY_COLLECTION_REVISION,
+    PostgresSnapshotHandle,
+    PostgresSnapshotManager,
+)
 from knowflow_kb.core.protocols import (
     DocumentSource,
     Embedder,
@@ -85,6 +93,7 @@ from knowflow_kb.core.tokenizer import (
 
 __all__ = [
     "CURRENT_POINTER_FILE",
+    "EMPTY_COLLECTION_REVISION",
     "DEFAULT_AGREEMENT_BOOST",
     "DEFAULT_CANDIDATE_POOL_MULTIPLIER",
     "DEFAULT_DENSE_CEILING",
@@ -95,6 +104,9 @@ __all__ = [
     "DEFAULT_LEXICAL_SATURATION_K",
     "DEFAULT_MAX_CACHED_REVISIONS",
     "DEFAULT_MIN_SCORE",
+    "DEFAULT_PG_POOL_MAX_SIZE",
+    "DEFAULT_PG_POOL_MIN_SIZE",
+    "DEFAULT_PG_STATEMENT_TIMEOUT_MS",
     "DEFAULT_PRECISION_DENSE_WEIGHT",
     "DEFAULT_PRECISION_LEXICAL_WEIGHT",
     "DEFAULT_PRECISION_MIN_EVIDENCE",
@@ -124,6 +136,8 @@ __all__ = [
     "HybridRetriever",
     "LocalDirSnapshotSource",
     "NullEmbedder",
+    "PostgresSnapshotHandle",
+    "PostgresSnapshotManager",
     "Reranker",
     "RetrievalProfile",
     "RetrieverProtocol",
