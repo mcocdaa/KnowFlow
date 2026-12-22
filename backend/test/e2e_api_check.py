@@ -63,7 +63,10 @@ def run_checks(client: httpx.Client) -> None:
     response = client.get("/plugins/manifests")
     names = {m["name"] for m in envelope(response)["data"]}
     check(
-        "插件系统", "rating / knowflow_openclaw 均已加载", {"rating", "knowflow_openclaw"} <= names, str(sorted(names))
+        "插件系统",
+        "rating / knowflow_openclaw / rag_retrieval 均已加载",
+        {"rating", "knowflow_openclaw", "rag_retrieval"} <= names,
+        str(sorted(names)),
     )
 
     # ---------- 默认数据初始化（YAML 种子 + 插件注册） ----------
@@ -257,6 +260,34 @@ def run_checks(client: httpx.Client) -> None:
     )
     response = client.post("/ai/search", json={"query": "   ", "items": []})
     check("AI 能力", "空 query 返回 400", response.status_code == 400 and "不能为空" in envelope(response)["message"])
+
+    # ---------- 原生 RAG 与外部检索 ----------
+    rag_stat = client.get("/ai/rag/status")
+    check(
+        "原生 RAG",
+        "GET /ai/rag/status 返回切片计数",
+        rag_stat.status_code == 200 and envelope(rag_stat)["data"].get("total_chunks", 0) >= 1,
+        rag_stat.text[:120],
+    )
+    rag_full = client.post("/ai/search", json={"query": "分层架构说明"})
+    rag_items = envelope(rag_full).get("data") or []
+    check(
+        "原生 RAG",
+        "无 items 参数全库切片检索命中上传文档正文",
+        rag_full.status_code == 200 and any(x.get("rag_match") for x in rag_items),
+        rag_full.text[:140],
+    )
+    unauth_ret = client.post("/retrieval", json={"knowledge_id": "e2e", "query": "分层架构"})
+    check("外部检索", "未携带 Token 默认拒绝返回 401", unauth_ret.status_code == 401, str(unauth_ret.status_code))
+    ret_token = os.environ.get("E2E_RETRIEVAL_TOKEN", "").strip()
+    ret_kb_id = os.environ.get("E2E_RETRIEVAL_KB_ID", "e2e").strip()
+    if ret_token:
+        ret_ok = client.post(
+            "/retrieval",
+            headers={"Authorization": f"Bearer {ret_token}"},
+            json={"knowledge_id": ret_kb_id, "query": "分层架构"},
+        )
+        check("外部检索", "携带有效 Token 返回 200 records", ret_ok.status_code == 200 and "records" in ret_ok.json())
 
     # ---------- 必填校验 ----------
     response = client.post("/item", json={"name": "E2E 缺必填", "attributes": {"e2e_author": "无"}})

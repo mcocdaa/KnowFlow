@@ -23,9 +23,39 @@ const AIPage = () => {
     {
       title: t('匹配记录', 'Matched Item'),
       dataIndex: 'name',
-      render: (value: string) => (
-        <Link to={`/library?q=${encodeURIComponent(value)}`}>{value ? t(value) : t('未命名', 'Untitled')}</Link>
+      render: (value: string, record: KnowledgeItem) => (
+        <Flex vertical gap={4} style={{ minWidth: 0 }}>
+          <Space size={8} wrap>
+            <Link to={`/library?q=${encodeURIComponent(value)}`}>{value ? t(value) : t('未命名', 'Untitled')}</Link>
+            {record.ragMatch?.heading_path ? (
+              <Tag bordered={false}>{record.ragMatch.heading_path}</Tag>
+            ) : null}
+          </Space>
+          {record.ragMatch?.snippet ? (
+            <Typography.Paragraph
+              type="secondary"
+              ellipsis={{ rows: 2 }}
+              style={{ marginBottom: 0, fontSize: 13 }}
+            >
+              {record.ragMatch.snippet}
+            </Typography.Paragraph>
+          ) : null}
+        </Flex>
       ),
+    },
+    {
+      title: t('相关度', 'Relevance'),
+      key: 'relevance',
+      width: 110,
+      align: 'right',
+      render: (_: unknown, record: KnowledgeItem) =>
+        record.ragMatch ? (
+          <Tag color="blue" style={{ fontVariantNumeric: 'tabular-nums', marginInlineEnd: 0 }}>
+            {Math.round(record.ragMatch.score * 100)}%
+          </Tag>
+        ) : (
+          <Typography.Text type="secondary">—</Typography.Text>
+        ),
     },
   ];
 
@@ -67,15 +97,6 @@ const AIPage = () => {
         {t('AI 助手', 'AI Assistant')}
       </Typography.Title>
 
-      <Alert
-        type="info"
-        showIcon
-        message={t(
-          `支持基于自然语言的知识库语义检索与智能标签提取（单次处理范围涵盖最近 ${AI_CORPUS_SIZE} 条记录）。`,
-          `Supports natural-language semantic search and automatic tag extraction across the latest ${AI_CORPUS_SIZE} knowledge items.`,
-        )}
-      />
-
       {error ? <Alert type="error" showIcon message={t(error)} /> : null}
 
       <Tabs
@@ -90,8 +111,8 @@ const AIPage = () => {
                     value={query}
                     placeholder={t('用自然语言描述你想找的内容，例如：和部署相关的文档', 'Describe what you are looking for in natural language, e.g., deployment docs...')}
                     onChange={(event) => setQuery(event.target.value)}
-                    onPressEnter={() => {
-                      if (query.trim()) void semanticSearch(query.trim());
+                    onPressEnter={(event) => {
+                      if (!event.nativeEvent.isComposing && query.trim()) void semanticSearch(query.trim());
                     }}
                   />
                   <Button
@@ -105,15 +126,6 @@ const AIPage = () => {
                     {t('检索', 'Search')}
                   </Button>
                 </Space.Compact>
-
-                {corpus && corpus.total > AI_CORPUS_SIZE ? (
-                  <Typography.Text type="secondary">
-                    {t(
-                      `仅对最近 ${AI_CORPUS_SIZE} 条生效（共 ${corpus.total} 条）`,
-                      `Applies to the latest ${AI_CORPUS_SIZE} items (${corpus.total} total)`,
-                    )}
-                  </Typography.Text>
-                ) : null}
 
                 {searchResults.length > 0 ? (
                   <Table<KnowledgeItem>

@@ -7,3 +7,5 @@ plugins:
     enabled: true
   knowflow_openclaw:
     enabled: true
+  rag_retrieval:
+    enabled: true

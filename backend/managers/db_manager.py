@@ -94,6 +94,20 @@ class DBManager:
             name="item_fulltext_index",
             default_language="none",
         )
+        await self.db["rag_chunks"].create_index([("item_id", 1), ("chunk_index", 1)], unique=True)
+        await self.db["rag_chunks"].create_index([("category_name", 1)])
+        await self.db["rag_chunks"].create_index([("item_id", 1), ("content_sha256", 1)])
+        await self.db["rag_chunks"].create_index([("kind", 1)])
+
+    @retry_on_connection_error
+    async def insert_many(self, collection: str, documents: list[dict[str, Any]]) -> int:
+        """
+        批量插入多个文档
+        """
+        if not documents:
+            return 0
+        result = await self.db[collection].insert_many(documents)
+        return len(result.inserted_ids)
 
     @retry_on_connection_error
     async def insert_one(self, collection: str, document: dict[str, Any]) -> Any:

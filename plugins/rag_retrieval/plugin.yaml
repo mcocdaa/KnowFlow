@@ -1,0 +1,39 @@
+name: rag_retrieval
+version: 1.0.0
+type: integration
+description: 原生 RAG 外部只读检索与发布范围控制插件
+author: KnowFlow
+
+keys:
+  - name: rag_visibility
+    title: 对外检索可见性
+    value_type: string
+    default_value: "inherit"
+    description: 外部检索可见性：inherit（跟随分类发布策略）/ public（显式公开）/ private（始终禁止外部检索）
+    category_name: basic_category
+    is_required: false
+    is_visible: true
+    plugin_name: "rag_retrieval"
+    delete_with_plugin: false
+    is_public: true
+    is_private: false
+    created_at: "2026-12-22"
+    updated_at: "2026-12-22"
+
+  - name: rag_domains
+    title: 检索领域标签
+    value_type: array
+    default_value: "[]"
+    description: 供外部检索 metadata_condition.domains 过滤使用的领域标签数组
+    category_name: basic_category
+    is_required: false
+    is_visible: true
+    plugin_name: "rag_retrieval"
+    delete_with_plugin: false
+    is_public: true
+    is_private: false
+    created_at: "2026-12-22"
+    updated_at: "2026-12-22"
+
+backend_entry: backend.py
+frontend_entry: frontend.tsx

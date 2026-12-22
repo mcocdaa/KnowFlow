@@ -9,6 +9,7 @@ from managers.category_manager import CategoryManager, category_manager
 from managers.db_manager import DBManager, db_manager
 from managers.item_manager import ItemManager, item_manager
 from managers.key_manager import KeyManager, key_manager
+from managers.rag_manager import RAGManager, rag_manager
 
 
 def get_db() -> DBManager:
@@ -34,6 +35,11 @@ def get_category_manager() -> CategoryManager:
 def get_plugin_manager() -> PluginManager:
     """提供全局插件管理器实例"""
     return plugin_manager
+
+
+def get_rag_manager() -> RAGManager:
+    """提供全局原生 RAG 管理器实例"""
+    return rag_manager
 
 
 async def get_item_or_404(manager: ItemManager, item_id: str) -> dict:

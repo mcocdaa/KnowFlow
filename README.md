@@ -74,19 +74,16 @@ curl -s -X POST http://localhost:3002/api/v1/item \
 curl -s "http://localhost:3002/api/v1/item"
 curl -s "http://localhost:3002/api/v1/item/search?q=RAG&sort=recent"
 
-# 3. Hybrid AI semantic search across candidate items
+# 3. Native full-library RAG semantic search (pass "items" only for legacy candidate mode)
 curl -s -X POST http://localhost:3002/api/v1/ai/search \
   -H "Content-Type: application/json" \
-  -d '{
-    "query": "retrieval augmented generation and vector embeddings",
-    "items": [
-      {
-        "id": "507f1f77bcf86cd799439011",
-        "name": "RAG Architecture Notes",
-        "attributes": {"tags": ["RAG", "VectorSearch"], "rating": 5}
-      }
-    ]
-  }'
+  -d '{"query": "retrieval augmented generation and vector embeddings"}'
+
+# 4. Standard Dify External Knowledge API read-only retrieval (requires configured token)
+curl -s -X POST http://localhost:3002/api/v1/retrieval \
+  -H "Authorization: Bearer $RETRIEVAL_API_TOKEN" \
+  -H "Content-Type: application/json" \
+  -d '{"knowledge_id": "engineering", "query": "async retry", "retrieval_setting": {"top_k": 3, "score_threshold": 0.0}}'
 ```
 
 > Note: Both singular (`/api/v1/item`, `/api/v1/item/search`, `/api/v1/item/{id}`) and plural (`/api/v1/items`, `/api/v1/items/search`, `/api/v1/items/{id}`) endpoints are mounted and supported identically.
@@ -102,14 +99,19 @@ curl -s -X POST http://localhost:3002/api/v1/ai/search \
 | `MONGODB_URL` | MongoDB connection URI | `mongodb://mongodb:27017` |
 | `MONGODB_DB_NAME` | MongoDB database name | `knowflow` |
 | `DOUBAO_API_KEY` | Optional Doubao LLM API key (falls back to local `fastembed` when empty) | *(empty)* |
+| `RAG_EMBEDDER` | Native RAG embedder backend (`fastembed` / `openai` / `none`) | `fastembed` |
+| `RAG_EMBEDDING_MODEL` | Embedding model identifier | `BAAI/bge-small-zh-v1.5` |
+| `RETRIEVAL_API_TOKEN` | Read-only Bearer token for `POST /api/v1/retrieval` (default deny `401` when empty) | *(empty)* |
+| `RETRIEVAL_COLLECTIONS_JSON` | JSON map of `knowledge_id` to authorized category subtrees | *(empty)* |
+| `RETRIEVAL_TOKENS_JSON` | Optional multi-token JSON map of `{token: {knowledge_id: ...}}` | *(empty)* |
 
 ### Project Structure
 
 ```text
 KnowFlow/
-├── backend/          # FastAPI backend (api/v1, managers, plugin loader, pytest suite)
+├── backend/          # FastAPI backend (api/v1, managers, rag core, plugin loader, pytest suite)
 ├── frontend/         # React 19 + TypeScript + Vite + Ant Design (Web & Electron)
-├── plugins/          # Hot-pluggable extensions (rating, knowflow_openclaw)
+├── plugins/          # Hot-pluggable extensions (rating, knowflow_openclaw, rag_retrieval)
 ├── docker/           # Layered Docker Compose definitions
 ├── compose.yaml      # One-command Docker Compose entry point
 ├── scripts/          # Local lifecycle scripts (start.sh / stop.sh)

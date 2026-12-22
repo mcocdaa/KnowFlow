@@ -36,6 +36,13 @@ export interface CategoryInput {
   parent_name?: string | null;
 }
 
+export interface RAGMatch {
+  score: number;
+  snippet: string;
+  heading_path?: string;
+  chunk_index: number;
+}
+
 export interface KnowledgeItem {
   id: string;
   name: string;
@@ -43,6 +50,7 @@ export interface KnowledgeItem {
   keyInfo?: Record<string, KeyDefinition>;
   createdAt?: string;
   updatedAt?: string;
+  ragMatch?: RAGMatch;
 }
 
 export interface SearchParams {

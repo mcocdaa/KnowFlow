@@ -41,6 +41,13 @@ services:
       - DOUBAO_BASE_URL=${DOUBAO_BASE_URL:-https://ark.cn-beijing.volces.com/api/v3/chat/completions}
       - DOUBAO_MODEL=${DOUBAO_MODEL:-ep-20260304151850-xqxr9}
       - DOUBAO_API_KEY=${DOUBAO_API_KEY:-}
+      - RAG_EMBEDDER=${RAG_EMBEDDER:-fastembed}
+      - RAG_EMBEDDING_MODEL=${RAG_EMBEDDING_MODEL:-BAAI/bge-small-zh-v1.5}
+      - RAG_EMBEDDING_BASE_URL=${RAG_EMBEDDING_BASE_URL:-}
+      - RAG_EMBEDDING_API_KEY=${RAG_EMBEDDING_API_KEY:-}
+      - RETRIEVAL_API_TOKEN=${RETRIEVAL_API_TOKEN:-}
+      - RETRIEVAL_COLLECTIONS_JSON=${RETRIEVAL_COLLECTIONS_JSON:-}
+      - RETRIEVAL_TOKENS_JSON=${RETRIEVAL_TOKENS_JSON:-}
     depends_on:
       - mongodb
     networks:

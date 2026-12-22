@@ -29,21 +29,31 @@ describe('AIPage', () => {
     vi.mocked(api.searchItems).mockResolvedValue(corpus);
   });
 
-  it('runs a semantic search over the recent corpus', async () => {
+  it('runs a full-library RAG search and renders snippet and relevance', async () => {
     const user = userEvent.setup();
-    vi.mocked(api.aiSearch).mockResolvedValue([item1]);
+    vi.mocked(api.aiSearch).mockResolvedValue([
+      {
+        ...item1,
+        ragMatch: {
+          score: 0.87,
+          snippet: '使用容器编排部署前请确认环境变量完整。',
+          heading_path: '部署 > 前置检查',
+          chunk_index: 1,
+        },
+      },
+    ]);
 
     renderWithProviders(<AIPage />);
 
     await user.type(screen.getByPlaceholderText(/自然语言/), '部署相关');
     await user.click(screen.getByRole('button', { name: /检\s*索/ }));
 
-    await waitFor(() =>
-      expect(api.searchItems).toHaveBeenCalledWith({ sort: 'recent', page: 1, pageSize: 50 }),
-    );
-    await waitFor(() => expect(api.aiSearch).toHaveBeenCalledWith('部署相关', [item1, item2]));
+    await waitFor(() => expect(api.aiSearch).toHaveBeenCalledWith('部署相关'));
+    expect(api.searchItems).not.toHaveBeenCalled();
     expect(await screen.findByText('部署手册')).toBeInTheDocument();
-    expect(screen.getByText('仅对最近 50 条生效（共 73 条）')).toBeInTheDocument();
+    expect(screen.getByText('部署 > 前置检查')).toBeInTheDocument();
+    expect(screen.getByText('使用容器编排部署前请确认环境变量完整。')).toBeInTheDocument();
+    expect(screen.getByText('87%')).toBeInTheDocument();
   });
 
   it('auto-tags the corpus and renders the returned tags', async () => {

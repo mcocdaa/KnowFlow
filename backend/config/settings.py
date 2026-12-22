@@ -2,12 +2,17 @@
 # @brief 项目配置：端口、目录、AI密钥、跨域、MongoDB
 # @create 2026-03-06 10:00:00
 
+import json
+import logging
 import os
 import sys
+from typing import Any
 
 from dotenv import load_dotenv
 
 load_dotenv()
+
+logger = logging.getLogger(__name__)
 
 
 # Secrets 配置：定义每个 secret 的重要性级别与默认值
@@ -146,6 +151,74 @@ AI_CONFIG = {
     }
 }
 
+RAG_EMBEDDER = os.getenv("RAG_EMBEDDER", "fastembed").strip().lower()
+RAG_EMBEDDING_MODEL = os.getenv("RAG_EMBEDDING_MODEL", "BAAI/bge-small-zh-v1.5").strip()
+RAG_EMBEDDING_BASE_URL = os.getenv("RAG_EMBEDDING_BASE_URL", "").strip()
+RAG_EMBEDDING_API_KEY = read_secret("RAG_EMBEDDING_API_KEY", "").strip()
+RAG_CHUNK_MAX_CHARS = max(100, env_int("RAG_CHUNK_MAX_CHARS", 900))
+RAG_CHUNK_OVERLAP = max(0, min(RAG_CHUNK_MAX_CHARS // 2, env_int("RAG_CHUNK_OVERLAP", 150)))
+
+
+def _normalize_collections(raw: Any) -> dict[str, dict[str, Any]]:
+    """Normalize raw collection map to {knowledge_id: {categories: tuple[str, ...], require_opt_in: bool}}."""
+    if not isinstance(raw, dict):
+        return {}
+    normalized: dict[str, dict[str, Any]] = {}
+    for kb_id, spec in raw.items():
+        if not isinstance(kb_id, str) or not kb_id.strip():
+            continue
+        if isinstance(spec, list):
+            categories = tuple(dict.fromkeys(c.strip() for c in spec if isinstance(c, str) and c.strip()))
+            require_opt_in = False
+        elif isinstance(spec, dict):
+            raw_cats = spec.get("categories", [])
+            if not isinstance(raw_cats, list):
+                continue
+            categories = tuple(dict.fromkeys(c.strip() for c in raw_cats if isinstance(c, str) and c.strip()))
+            require_opt_in = bool(spec.get("require_opt_in", False))
+        else:
+            continue
+        if not categories:
+            continue
+        if "*" in categories:
+            require_opt_in = True
+        normalized[kb_id.strip()] = {"categories": categories, "require_opt_in": require_opt_in}
+    return normalized
+
+
+def load_retrieval_config() -> dict[str, dict[str, dict[str, Any]]]:
+    """Dynamically load external retrieval tokens -> authorized collections (fail-closed)."""
+    result: dict[str, dict[str, dict[str, Any]]] = {}
+    raw_tokens = read_secret("RETRIEVAL_TOKENS_JSON", "").strip()
+    if raw_tokens:
+        try:
+            parsed = json.loads(raw_tokens)
+        except json.JSONDecodeError:
+            logger.warning("RETRIEVAL_TOKENS_JSON is not valid JSON; ignoring")
+            parsed = None
+        if isinstance(parsed, dict):
+            for token, cols in parsed.items():
+                if isinstance(token, str) and token.strip():
+                    norm = _normalize_collections(cols)
+                    if norm:
+                        result[token.strip()] = norm
+
+    single_token = read_secret("RETRIEVAL_API_TOKEN", "").strip()
+    raw_cols = os.getenv("RETRIEVAL_COLLECTIONS_JSON", "").strip()
+    if single_token and raw_cols:
+        try:
+            parsed_cols = json.loads(raw_cols)
+        except json.JSONDecodeError:
+            logger.warning("RETRIEVAL_COLLECTIONS_JSON is not valid JSON; ignoring")
+            parsed_cols = None
+        norm = _normalize_collections(parsed_cols)
+        if norm:
+            merged = dict(result.get(single_token, {}))
+            merged.update(norm)
+            result[single_token] = merged
+    return result
+
+
 CATEGORY_STYLE = {
     "property": ["name", "title", "parent_name", "is_builtin"],
 }
@@ -185,6 +258,13 @@ __all__ = [
     "DB_RETRY_COUNT",
     "MAX_UPLOAD_SIZE",
     "AI_CONFIG",
+    "RAG_EMBEDDER",
+    "RAG_EMBEDDING_MODEL",
+    "RAG_EMBEDDING_BASE_URL",
+    "RAG_EMBEDDING_API_KEY",
+    "RAG_CHUNK_MAX_CHARS",
+    "RAG_CHUNK_OVERLAP",
+    "load_retrieval_config",
     "CORS_ORIGINS",
     "CATEGORY_STYLE",
     "KEY_STYLE",

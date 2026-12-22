@@ -48,7 +48,7 @@ flowchart LR
 
 #### 1.1 路由与挂载
 
-对外只读检索入口提供标准 `POST /api/v1/retrieval` 路径：既可由 `backend/api/v1/retrieval.py` 经现有 `core/router_loader.py` 自动扫描挂载，也可作为 KnowFlow 原生 `plugins/` 扩展按 `plugins.yaml` 开关独立启停（复用插件注册路由与自定义 Key 的原生机制）。无论采用哪种挂载载体，外部调用方均只需配置 `base_url = http://<host>:<port>/api/v1` 即可直接按标准 `{base_url}/retrieval` 路径调用，无需额外代理层或私有 SDK。
+对外只读检索入口挂载在 `backend/api/v1/retrieval.py`，经现有 `core/router_loader.py` 自动暴露为 `POST /api/v1/retrieval`；发布范围与领域过滤元数据由原生插件 `plugins/rag_retrieval/`（`rag_visibility`、`rag_domains` 动态 Key 与 `/api/v1/plugins/rag_retrieval/*` 接口）管理，可按 `plugins.yaml` 独立启停。外部调用方配置 `base_url = http://<host>:<port>/api/v1` 即可直接按标准 `{base_url}/retrieval` 路径调用，无需额外代理层或私有 SDK。
 
 #### 1.2 鉴权与错误语义
 
