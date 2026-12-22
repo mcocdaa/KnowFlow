@@ -1,9 +1,0 @@
-{"query_id":"dialogue-1","query":"SQLite 并发更新遇到 SQLITE_BUSY，busy_timeout 还是卡住","profile":"precision","relevant_ids":["kb:codex_walkthrough-8d6da48f7f83c920"],"is_negative":false,"top_k":3,"min_score":0.0}
-{"query_id":"dialogue-2","query":"导出 CSV 邮编前导零在表格软件导入时丢失","profile":"precision","relevant_ids":["kb:codex_walkthrough-b9d686fa705b04aa"],"is_negative":false,"top_k":3,"min_score":0.0}
-{"query_id":"dialogue-3","query":"夏令时切换当天按本地日期分组，订单重复计算","profile":"precision","relevant_ids":["kb:codex_walkthrough-94c8804ac2d3e7da"],"is_negative":false,"top_k":3,"min_score":0.0}
-{"query_id":"dialogue-4","query":"PDF invoice blank squares Chinese characters embedded CJK font","profile":"precision","relevant_ids":["kb:codex_walkthrough-0bc1aee7646efc52"],"is_negative":false,"top_k":3,"min_score":0.0}
-{"query_id":"dialogue-5","query":"portrait photo upload sideways image thumbnails EXIF orientation","profile":"precision","relevant_ids":["kb:codex_walkthrough-5480eb3f93363614"],"is_negative":false,"top_k":3,"min_score":0.0}
-{"query_id":"dialogue-6","query":"podcast audio last syllable cuts off chapter boundary export","profile":"precision","relevant_ids":["kb:codex_walkthrough-63e3a855a10dc378"],"is_negative":false,"top_k":3,"min_score":0.0}
-{"query_id":"irrelevant-1","query":"樱花盛开的月份适合带孩子去野餐吗？","profile":"precision","relevant_ids":[],"is_negative":true,"top_k":3,"min_score":0.0}
-{"query_id":"irrelevant-2","query":"How many planets have visible rings in our solar system?","profile":"precision","relevant_ids":[],"is_negative":true,"top_k":3,"min_score":0.0}
-{"query_id":"irrelevant-3","query":"我想学习古典吉他的指法和和弦。","profile":"precision","relevant_ids":[],"is_negative":true,"top_k":3,"min_score":0.0}

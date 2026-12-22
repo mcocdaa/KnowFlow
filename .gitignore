@@ -1,8 +1,4 @@
 __pycache__
-*.py[cod]
-.pytest_cache/
-.ruff_cache/
-*.egg-info/
 # Dependencies
 node_modules/
 backend/node/node_modules/
