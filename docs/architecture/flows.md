@@ -1,5 +1,7 @@
 # 关键流程
 
+> Status: active | Authority: ai-derived
+
 本文档描述 KnowFlow 的核心业务流程。
 
 ---

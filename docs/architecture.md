@@ -1,5 +1,7 @@
 # 架构设计
 
+> Status: active | Authority: ai-derived
+
 KnowFlow 采用前后端分离架构，支持插件扩展和动态属性系统。
 
 ---

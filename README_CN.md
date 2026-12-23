@@ -22,7 +22,7 @@
 - **三栏式知识工作台** — 集成分类目录树、分面筛选胶囊（Facet Filter Chips）与安全净化的 Markdown/代码/多媒体实时预览。
 - **动态 Key-Value 属性模型** — 支持 `string`、`number`、`date`、`boolean`、`array` 等动态类型（如 `rating`、`tags` 及自定义分面属性），可按全局或分类维度绑定。
 - **混合关键词与向量 AI 语义检索** — 结合高速关键词/分面过滤与 `/api/v1/ai/search` 语义检索（内置 `fastembed` `bge-small-zh-v1.5` 本地毫秒级向量检索，可选豆包大模型重排与自动打标签）。
-- **热插拔插件扩展** — 支持运行时动态加载/卸载插件与路由扩展（内置 `rating` 星级评分、`knowflow_openclaw` 采集导入插件）。
+- **热插拔插件扩展** — 支持运行时动态加载/卸载插件与路由扩展（内置 `rating` 星级评分、`knowflow_openclaw` 采集导入与 `rag_retrieval` 外部检索范围插件）。
 - **Web 与 Electron 桌面端双栖支持** — 支持容器化 Web 部署（React 19 + FastAPI + MongoDB 7）及跨平台 Electron 桌面客户端打包。
 
 ## 🚀 快速开始
@@ -115,8 +115,10 @@ KnowFlow/
 ├── docker/           # 分层 Docker Compose 编排配置
 ├── compose.yaml      # 一键启动 Docker Compose 入口
 ├── scripts/          # 本地开发启停脚本（start.sh / stop.sh）
-└── docs/             # 架构设计、API 文档与演示动图资源
+└── docs/             # 架构设计、决策与文档总账（docs/README.md）、API 文档与演示动图资源
 ```
+
+决策锚点与活跃设计文档路由见 [docs/README.md](docs/README.md)。
 
 ### 测试与校验
 

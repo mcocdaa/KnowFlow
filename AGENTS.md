@@ -1,43 +1,29 @@
 # KnowFlow — Notes for Coding Agents
 
-本文件面向在 KnowFlow 仓库中工作的 AI Coding Agent。用户文档见 [README.md](README.md)，设计与开发文档见 [docs/](docs/)。
+KnowFlow is a standalone schema-flexible knowledge base platform (FastAPI + MongoDB + React 19 / Electron) providing hierarchical categories, dynamic Key-Value attributes, sandboxed hot-pluggable plugins, native chunked RAG search, and standard Dify External Knowledge API read-only retrieval.
 
-## 1. Read First (必读指引)
+## Navigation & Pre-Decision Gate (Read First)
 
-1. 阅读 [规范文档索引](docs/rules/index.md) 以及 [docs/architecture.md](docs/architecture.md)、[docs/key-system-design.md](docs/key-system-design.md)、[docs/plugin-system-design.md](docs/plugin-system-design.md)。
-2. KnowFlow 核心为**知识项管理 + 动态 Key-Value 系统 + 插件扩展 + 语义检索**。
-3. 动态属性系统支持多种数据类型与分类层级，涉及属性元数据变更需验证前后端表单联动。
+- **Decision & Doc Ledger**: [docs/README.md](docs/README.md) — **read before any architecture, native RAG, external retrieval, dynamic Key-Value, plugin, or API decision** (lists all `user-approved` anchors and active doc triggers).
+- **Parent / Umbrella Workspace Check**: Directory-based rule loaders stop at `.git`. Before cross-repo integration, scheduling, deployment, or release tasks, inspect any umbrella workspace via `git rev-parse --show-superproject-working-tree` (or ancestor directories) and avoid coupling KnowFlow to external consumers.
+- Human-oriented doc directory index: [docs/index.md](docs/index.md).
 
-## 2. Repository Rules & Constraints (核心契约与安全规则)
+## Non-Negotiable Local Invariants
 
-- **服务组件**：FastAPI 后端 + MongoDB 数据持久化 + React 19 前端（兼顾 Electron 桌面端构建）。
-- **统一脚本**：容器模式与本地模式均通过 `scripts/start.sh` / `scripts/stop.sh` 管理。
-- **密钥安全**：绝不提交 `.env`、MongoDB 连接串真实密码、AI 平台 API Key（如豆包/OpenAI Key）或用户上传的知识项文件。
-- **插件协议**：插件动态加载必须保证沙箱隔离与错误容灾，避免单个插件异常导致主服务崩溃。
+1. **Independent Platform & Default-Deny Retrieval**: Keep KnowFlow independent of external consumers and other retrieval backends; expose read-only external search strictly via `POST /api/v1/retrieval` (default-deny Bearer token, authorized category subtrees via `plugins/rag_retrieval`) ([native-rag.md](docs/architecture/native-rag.md#part-i-user-design)).
+2. **Unified Scripts & Sandboxed Plugins**: Manage local/container lifecycle via `scripts/start.sh` and `scripts/stop.sh`; isolate plugins against crashes and verify dynamic Key-Value form/API parity on schema changes.
+3. **Secrets & Hygiene**: Never commit `.env`, MongoDB credentials, LLM API keys, uploaded user files, or hardcoded local home paths.
+4. **Documentation Hygiene**: Every tracked core doc (`docs/architecture.md`, `docs/architecture/*.md`, `docs/key-system-design.md`, `docs/plugin-system-design.md`) must declare `Status:` and `Authority:` within its first 10 lines and be indexed in [docs/README.md](docs/README.md). Keep `AGENTS.md` `<= 6,144` bytes.
 
-## 3. Essential Commands (核心研发命令)
+## Verification Commands
 
 ```bash
-# 后端测试与检查
-cd backend
-python -m pytest test/                 # 后端单元测试
-python -m ruff check .                 # 代码检查
+# Backend
+cd backend && python -m pytest test/ && python -m ruff check .
 
-# 前端 (React 19 + AntD)
-cd ../frontend
-npm test                               # 前端组件测试
-npm run lint                           # ESLint 检查
-npm run build                          # 前端生产构建
+# Frontend (React 19 + AntD)
+cd frontend && npm run lint && npx vitest run && npm run build
 
-# 服务启动
-cd ..
-./scripts/start.sh dev full            # Docker 模式启动前后端与 Mongo
-./scripts/start.sh local full          # 本地源码启动
+# Docs architecture guard
+python3 scripts/check_docs_architecture.py
 ```
-
-## 4. Verification Checklist (提交前自检)
-
-- [ ] 后端 pytest 测试全绿
-- [ ] 前端 lint 与 build 通过无报错
-- [ ] 动态 Key-Value 增删改查逻辑完整测试
-- [ ] 敏感配置保持占位符，未泄漏真实密钥

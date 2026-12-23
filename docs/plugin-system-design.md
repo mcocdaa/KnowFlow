@@ -1,5 +1,7 @@
 # 插件系统设计
 
+> Status: active | Authority: ai-derived
+
 KnowFlow 插件系统支持动态扩展功能。
 
 ---
