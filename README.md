@@ -22,7 +22,7 @@ Schema-flexible knowledge base with dynamic Key-Value facets, hierarchical categ
 - **3-Column Knowledge Workspace** — Unified workspace combining a hierarchical category tree, dynamic facet filter chips, and sanitized live Markdown/code/media preview.
 - **Dynamic Key-Value Attribute Schema** — Define typed attributes (`string`, `number`, `date`, `boolean`, `array`) such as `rating`, `tags`, and custom facets scoped globally or per category.
 - **Hybrid Keyword + Vector AI Search** — Fast keyword/facet filtering paired with `/api/v1/ai/search` semantic retrieval (local CPU `fastembed` `bge-small-zh-v1.5` embeddings with optional Doubao LLM reranking and auto-tagging).
-- **Hot-Pluggable Extensions** — Runtime plugin architecture (`plugins/rating`, `plugins/knowflow_openclaw`) supporting dynamic load/unload and custom API routes.
+- **Hot-Pluggable Extensions** — Runtime plugin architecture (`plugins/rating`, `plugins/knowflow_openclaw`, `plugins/rag_retrieval`) supporting dynamic load/unload and custom API routes.
 - **Web & Electron Desktop Support** — Runs as a containerized Web application (React 19 + FastAPI + MongoDB 7) or packaged cross-platform Electron desktop client.
 
 ## 🚀 Quick Start
@@ -115,8 +115,10 @@ KnowFlow/
 ├── docker/           # Layered Docker Compose definitions
 ├── compose.yaml      # One-command Docker Compose entry point
 ├── scripts/          # Local lifecycle scripts (start.sh / stop.sh)
-└── docs/             # Architecture guides, API reference, and demo assets
+└── docs/             # Architecture guides, decision ledger (docs/README.md), API reference, and demo assets
 ```
+
+See [docs/README.md](docs/README.md) for the Decision & Doc Ledger (binding anchors and active architecture routing).
 
 ### Verification
 

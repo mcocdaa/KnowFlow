@@ -7,11 +7,15 @@ description: 原生切片混合检索与外部检索接口设计
 
 # 原生 RAG 与外部检索架构
 
+> Status: active | Authority: mixed (Part I user-approved; Part II ai-derived)
+
 本文档定义 KnowFlow 原生切片混合检索能力，以及对外提供的标准外部检索接口（Dify External Knowledge API）。设计遵循由外向内原则：先锁定跨系统只读协议与授权边界，再复用 KnowFlow 既有异步钩子、路由自动加载与 MongoDB 数据模型构建内部单路径实现。
 
 ---
 
-## 用户设计（持久锚点）
+## Part I: User Design
+
+*用户设计（持久锚点，`Authority: user-approved`）。*
 
 - **改动范围（独立水桶边界）**：本文档范围严格限定在 **KnowFlow 自身**（独立数据源 / 2 号水桶），不修改任何外部消费方，也不改动其他独立检索后端（如专用 PostgreSQL + pgvector 检索服务）。
 - **原生产品能力**：KnowFlow 作为独立的知识管理平台，自身具备完整的原生 RAG 检索能力，覆盖知识项正文及上传文件全文切片，而非仅在调用方传入的少量元数据上做标题匹配。
@@ -20,7 +24,9 @@ description: 原生切片混合检索与外部检索接口设计
 
 ---
 
-## AI 技术设计（派生实现，可替换）
+## Part II: AI-Derived Implementation
+
+*AI 技术设计（派生实现，`Authority: ai-derived`，可替换）。*
 
 以下设计服务于上述用户设计，属于可按演进需要替换的派生实现层。
 
@@ -182,7 +188,7 @@ MongoDB 新增 `rag_chunks` 集合保存切片事实源：
 
 | 阶段 | 交付范围 | 验收标准 |
 | :--- | :--- | :--- |
-| **Phase 1：原生切片 RAG** | 抽取器、结构化切片、`rag_chunks` 集合、`ItemManager` 钩子联动、`RAGService` 混合检索、升级 `POST /api/v1/ai/search` | 上传长文档后可按正文段落召回并定位章节；修改非正文属性不重复计算 embedding；删除知识项后 `rag_chunks` 零残留 |
+| **Phase 1：原生切片 RAG** | 抽取器、结构化切片、`rag_chunks` 集合、`ItemManager` 钩子联动、`RAGManager` 混合检索、升级 `POST /api/v1/ai/search` | 上传长文档后可按正文段落召回并定位章节；修改非正文属性不重复计算 embedding；删除知识项后 `rag_chunks` 零残留 |
 | **Phase 2：标准外部检索接口** | `backend/api/v1/retrieval.py`、独立只读 Bearer Token、分类发布范围控制与契约测试 | 未授权返回 `401`、未知集合返回 `404`、非法条件返回 `422`；未发布分类零泄漏；标准 Dify `POST /retrieval` 客户端零适配直接接入 |
 | **Phase 3：可扩展后端（按需）** | 外部 Embedding / Rerank 适配器与可插拔外部向量索引实现 | 通过环境变量或配置切换底层后端，外部调用协议与内部调用方均无需改动 |
 

@@ -1,5 +1,7 @@
 # 技术栈
 
+> Status: active | Authority: ai-derived
+
 KnowFlow 采用前后端分离架构，以下是项目使用的核心技术。
 
 ---

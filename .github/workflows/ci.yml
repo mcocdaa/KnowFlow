@@ -144,6 +144,9 @@ jobs:
           docker compose -f compose.yaml config -q
           docker compose -f docker/docker-compose.base.yml config -q
 
+      - name: Docs architecture guard
+        run: python3 scripts/check_docs_architecture.py
+
   docker:
     name: Docker (${{ matrix.image }})
     runs-on: ubuntu-latest

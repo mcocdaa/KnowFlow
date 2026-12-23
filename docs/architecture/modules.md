@@ -1,5 +1,7 @@
 # 模块划分
 
+> Status: active | Authority: ai-derived
+
 KnowFlow 采用模块化设计，前后端分离，通过 RESTful API 通信。
 
 ---

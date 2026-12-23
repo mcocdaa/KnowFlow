@@ -1,9 +1,10 @@
 # KnowFlow 产品深度调研与全景演进白皮书 (Product Research & Evolution Whitepaper)
 
+> Status: superseded (replaced by [docs/README.md](README.md) and active architecture docs) | Authority: ai-derived
+
 > **版本**：v2.1-Pruned & Focused Edition
 > **战略原则（明确指示）**：“补充功能有些没有必要，简单就好，不需要复杂。现有功能完善和优化就很好了”。
 > **更新日期**：2026年9月
-> **项目路径**：`/home/mcocdaa/AI_CODE/KnowFlow`
 
 ---
 

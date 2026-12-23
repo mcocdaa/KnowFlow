@@ -1,5 +1,7 @@
 # 数据存储方案
 
+> Status: active | Authority: ai-derived
+
 KnowFlow 使用 MongoDB 作为主存储，适合动态 Key-Value 结构。
 
 ---
