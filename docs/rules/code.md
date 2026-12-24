@@ -7,6 +7,8 @@ version: "2.0"
 
 # 代码规范
 
+> Status: active | Authority: ai-derived
+
 本规范适用于任何软件项目的代码编写。
 
 ## 目录

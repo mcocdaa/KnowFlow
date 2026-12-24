@@ -1,5 +1,7 @@
 # 健康检查接口
 
+> Status: active | Authority: ai-derived
+
 检查后端服务是否正常运行。
 
 ---

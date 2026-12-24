@@ -1,5 +1,7 @@
 # Key 分类管理
 
+> Status: active | Authority: ai-derived
+
 Key 通过分类进行组织，支持层级结构。
 
 ---

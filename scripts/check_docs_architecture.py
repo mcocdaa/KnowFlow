@@ -17,6 +17,12 @@ INLINE_CODE_RE = re.compile(r"(`+)([^`]|(?!(?<!`)\1(?!`))`)*?\1")
 FENCE_RE = re.compile(r"^\s*(`{3,}|~{3,})")
 SKIP_PREFIXES = ("http://", "https://", "mailto:", "data:", "javascript:", "#")
 TEMPLATE_PLACEHOLDER_DOCS = {"docs/rules/docs.md"}
+HOST_PATH_RE = re.compile(
+    "/" + "home" + "/|"
+    + "/" + "Users" + "/|"
+    + "C:" + r"\\" + "Users" + r"\\|"
+    + "@~" + "/"
+)
 
 
 def extract_links(md_path: Path, errors: list[str], check_targets: bool = True) -> set[Path]:
@@ -64,6 +70,13 @@ def extract_links(md_path: Path, errors: list[str], check_targets: bool = True) 
     return targets
 
 
+def check_host_paths(md_path: Path, errors: list[str]) -> None:
+    rel_md = md_path.relative_to(ROOT)
+    for lineno, line in enumerate(md_path.read_text(encoding="utf-8").splitlines(), 1):
+        if HOST_PATH_RE.search(line):
+            errors.append(f"host-local path leak in {rel_md}:{lineno}")
+
+
 def main() -> int:
     errors: list[str] = []
     agents = ROOT / "AGENTS.md"
@@ -82,6 +95,11 @@ def main() -> int:
     if not ledger.is_file():
         return _fail(errors + ["missing docs/README.md"])
 
+    ledger_text = ledger.read_text(encoding="utf-8")
+    for required_section in ("User-Approved Anchors", "Active Docs Routing Table"):
+        if required_section not in ledger_text:
+            errors.append(f"docs/README.md missing required ledger section: {required_section}")
+
     if ledger.resolve() not in extract_links(agents, errors):
         errors.append("AGENTS.md does not link to docs/README.md")
     indexed = extract_links(ledger, errors)
@@ -99,6 +117,16 @@ def main() -> int:
             continue
         if doc not in indexed:
             errors.append(f"orphan core doc not linked in docs/README.md: {rel}")
+
+    active_docs = sorted(
+        rel
+        for rel in tracked
+        if rel.startswith("docs/") and rel != "docs/README.md"
+    )
+    for rel in active_docs:
+        doc = (ROOT / rel).resolve()
+        if not doc.is_file():
+            continue
         head = "\n".join(doc.read_text(encoding="utf-8").splitlines()[:10])
         if "Status:" not in head or "Authority:" not in head:
             errors.append(f"missing Status:/Authority: in first 10 lines: {rel}")
@@ -106,21 +134,23 @@ def main() -> int:
     active_link_docs = sorted(
         rel
         for rel in tracked
-        if rel in {"README.md", "README_CN.md"}
-        or (rel.startswith("docs/") and not rel.startswith("docs/superpowers/") and rel != "docs/README.md")
+        if rel in {"AGENTS.md", "README.md", "README_CN.md"}
+        or rel.startswith("docs/")
+        or rel.startswith("openspec/")
     )
     for rel in active_link_docs:
-        if rel in TEMPLATE_PLACEHOLDER_DOCS:
-            continue
         md_path = ROOT / rel
         if md_path.is_file() and not md_path.is_symlink():
-            extract_links(md_path, errors)
+            if rel not in TEMPLATE_PLACEHOLDER_DOCS and rel not in {"AGENTS.md", "docs/README.md"}:
+                extract_links(md_path, errors)
+            check_host_paths(md_path, errors)
 
     if errors:
         return _fail(errors)
     print(
-        f"OK: AGENTS.md={size}B, {len(layer3_docs)} core doc(s) indexed with metadata, "
-        f"{len(active_link_docs)} active Markdown file(s) link-clean."
+        f"OK: AGENTS.md={size}B, {len(layer3_docs)} core doc(s) indexed, "
+        f"{len(active_docs)} active docs stamped with Status/Authority, "
+        f"{len(active_link_docs)} Markdown file(s) link- and path-clean."
     )
     return 0
 

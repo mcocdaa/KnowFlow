@@ -1,5 +1,7 @@
 # KnowFlow 后端概述
 
+> Status: active | Authority: ai-derived
+
 ## 技术栈
 
 - **Web 框架**: FastAPI (Python 3.8+)

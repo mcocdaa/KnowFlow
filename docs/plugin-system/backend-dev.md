@@ -1,5 +1,7 @@
 # 后端插件开发
 
+> Status: active | Authority: ai-derived
+
 ---
 
 ## 后端入口文件

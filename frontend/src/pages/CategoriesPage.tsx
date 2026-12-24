@@ -3,6 +3,7 @@ import { Button, Flex, Popconfirm, Space, Table, Tag, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { DeleteOutlined, EditOutlined, FolderOutlined, PlusOutlined } from '@ant-design/icons';
 import CategoryFormModal from '../components/categories/CategoryFormModal';
+import HoverTooltip from '../components/common/HoverTooltip';
 import StatePlaceholder from '../components/common/StatePlaceholder';
 import { useCategories } from '../hooks/useCategories';
 import { useI18n } from '../i18n';
@@ -61,34 +62,48 @@ const CategoriesPage = () => {
       width: 140,
       render: (_value, record) => (
         <Space size={0}>
-          <Button
-            type="text"
-            icon={<EditOutlined />}
-            aria-label={t('编辑', 'Edit')}
-            title={record.is_builtin ? t('内置分类不可修改', 'Built-in categories cannot be modified') : t('编辑', 'Edit')}
-            disabled={record.is_builtin}
-            onClick={() => {
-              setEditing(record);
-              setModalMode('edit');
-            }}
-          />
-          <Popconfirm
-            title={t('删除这个分类？', 'Delete this category?')}
-            description={t('存在子分类或为内置分类时无法删除。', 'Cannot delete if subcategories exist or if built-in.')}
-            okText={t('确定', 'OK')}
-            cancelText={t('取消', 'Cancel')}
-            disabled={record.is_builtin}
-            onConfirm={() => deleteCategory(record.name)}
+          <HoverTooltip
+            content={
+              record.is_builtin
+                ? t('内置分类不可修改', 'Built-in categories cannot be modified')
+                : t('编辑', 'Edit')
+            }
           >
             <Button
               type="text"
-              danger
-              icon={<DeleteOutlined />}
-              aria-label={t('删除', 'Delete')}
-              title={record.is_builtin ? t('内置分类不可删除', 'Built-in categories cannot be deleted') : t('删除', 'Delete')}
+              icon={<EditOutlined />}
+              aria-label={t('编辑', 'Edit')}
               disabled={record.is_builtin}
+              onClick={() => {
+                setEditing(record);
+                setModalMode('edit');
+              }}
             />
-          </Popconfirm>
+          </HoverTooltip>
+          <HoverTooltip
+            content={
+              record.is_builtin
+                ? t('内置分类不可删除', 'Built-in categories cannot be deleted')
+                : t('删除', 'Delete')
+            }
+          >
+            <Popconfirm
+              title={t('删除这个分类？', 'Delete this category?')}
+              description={t('存在子分类或为内置分类时无法删除。', 'Cannot delete if subcategories exist or if built-in.')}
+              okText={t('确定', 'OK')}
+              cancelText={t('取消', 'Cancel')}
+              disabled={record.is_builtin}
+              onConfirm={() => deleteCategory(record.name)}
+            >
+              <Button
+                type="text"
+                danger
+                icon={<DeleteOutlined />}
+                aria-label={t('删除', 'Delete')}
+                disabled={record.is_builtin}
+              />
+            </Popconfirm>
+          </HoverTooltip>
         </Space>
       ),
     },

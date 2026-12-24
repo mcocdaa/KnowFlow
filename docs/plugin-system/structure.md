@@ -1,5 +1,7 @@
 # 插件目录结构
 
+> Status: active | Authority: ai-derived
+
 ---
 
 ## 整体结构

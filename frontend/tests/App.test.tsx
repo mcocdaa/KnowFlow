@@ -61,21 +61,23 @@ describe('App Component', () => {
     expect(screen.getByRole('heading', { name: '知识库' })).toBeInTheDocument();
   });
 
-  it('translates seeded item titles, OpenClaw category, and backend errors in both zh and en modes', async () => {
+  it('translates built-in/plugin UI labels and backend errors while keeping user data untranslated', async () => {
     const { translateText } = await import('../src/i18n');
     const { getErrorMessage } = await import('../src/utils/helpers');
 
     expect(translateText('en', 'OpenClaw集成')).toBe('OpenClaw Integration');
+    expect(translateText('en', '内置 Key')).toBe('Built-in Keys');
+    expect(translateText('en', '星级评分')).toBe('Star Rating');
+
+    // User/seeded item titles and tags pass through verbatim as data
     expect(translateText('en', 'KnowFlow 统一架构设计说明书.md')).toBe(
-      'KnowFlow Unified Architecture Design Spec.md',
+      'KnowFlow 统一架构设计说明书.md',
     );
-    expect(translateText('en', '架构设计')).toBe('Architecture Design');
+    expect(translateText('en', 'KV缓存分页')).toBe('KV缓存分页');
 
     // Reverse dictionary (en -> zh) when switching back to zh
     expect(translateText('zh', 'OpenClaw Integration')).toBe('OpenClaw集成');
-    expect(translateText('zh', 'KnowFlow Unified Architecture Design Spec.md')).toBe(
-      'KnowFlow 统一架构设计说明书.md',
-    );
+    expect(translateText('zh', 'Built-in Keys')).toBe('内置 Key');
     expect(translateText('zh', 'Failed to load library data')).toBe('知识列表加载失败');
     expect(translateText('zh', 'AI feature is disabled. Please configure DOUBAO_API_KEY.')).toBe(
       'AI 功能未启用，请配置 DOUBAO_API_KEY',

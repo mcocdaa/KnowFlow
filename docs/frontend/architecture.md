@@ -7,6 +7,8 @@ description: KnowFlow 前端多页应用架构说明
 
 # 前端架构
 
+> Status: active | Authority: ai-derived
+
 KnowFlow 前端是一个多页单页应用（SPA）：`react-router` 负责页面路由，Redux Toolkit 负责跨页共享的服务端状态，钩子负责把“URL 参数 → API → Store”串联起来，Ant Design 6 提供 UI 与主题令牌。
 
 ## 技术栈

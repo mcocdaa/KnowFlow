@@ -1,5 +1,7 @@
 # 插件 API
 
+> Status: active | Authority: ai-derived
+
 ---
 
 ## 获取插件清单

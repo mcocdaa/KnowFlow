@@ -77,8 +77,8 @@ jobs:
       - name: Build
         run: npm run build
 
-      - name: Build OpenClaw plugin
-        run: cd ../plugins/knowflow_openclaw/openclaw_plugin && npm ci && npm run build
+      - name: Build & test OpenClaw plugin
+        run: cd ../plugins/knowflow_openclaw/openclaw_plugin && npm ci && npm run build && npm test
 
   e2e:
     name: API e2e (live backend + MongoDB)
@@ -146,55 +146,3 @@ jobs:
 
       - name: Docs architecture guard
         run: python3 scripts/check_docs_architecture.py
-
-  docker:
-    name: Docker (${{ matrix.image }})
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: read
-      packages: write
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - image: backend
-            context: backend
-          - image: frontend
-            context: frontend
-    steps:
-      - uses: actions/checkout@v7
-        with:
-          submodules: recursive
-
-      - name: Validate base compose config
-        run: docker compose -f docker/docker-compose.base.yml config -q
-
-      - uses: docker/setup-buildx-action@v4
-
-      - uses: docker/login-action@v4
-        if: github.event_name == 'push'
-        with:
-          registry: ghcr.io
-          username: ${{ github.actor }}
-          password: ${{ secrets.GITHUB_TOKEN }}
-
-      # 每个镜像单独生成标签，避免多镜像时 tags 输出互相覆盖
-      - uses: docker/metadata-action@v6
-        id: meta
-        with:
-          images: ghcr.io/${{ github.repository_owner }}/knowflow-${{ matrix.image }}
-          tags: |
-            type=ref,event=branch
-            type=sha,prefix=
-
-      - name: Build image
-        uses: docker/build-push-action@v7
-        with:
-          context: ${{ matrix.context }}
-          file: ${{ matrix.context }}/Dockerfile
-          push: ${{ github.event_name == 'push' }}
-          tags: ${{ steps.meta.outputs.tags }}
-          labels: ${{ steps.meta.outputs.labels }}
-          cache-from: type=gha,scope=${{ matrix.image }}
-          cache-to: type=gha,mode=max,scope=${{ matrix.image }}

@@ -1,5 +1,7 @@
 # Key 系统概述
 
+> Status: active | Authority: ai-derived
+
 KnowFlow 的 Key 系统是一个灵活的动态属性定义系统，允许用户为知识项定义任意类型的属性。
 
 ---

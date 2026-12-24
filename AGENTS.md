@@ -13,7 +13,7 @@ KnowFlow is a standalone schema-flexible knowledge base platform (FastAPI + Mong
 1. **Independent Platform & Default-Deny Retrieval**: Keep KnowFlow independent of external consumers and other retrieval backends; expose read-only external search strictly via `POST /api/v1/retrieval` (default-deny Bearer token, authorized category subtrees via `plugins/rag_retrieval`) ([native-rag.md](docs/architecture/native-rag.md#part-i-user-design)).
 2. **Unified Scripts & Sandboxed Plugins**: Manage local/container lifecycle via `scripts/start.sh` and `scripts/stop.sh`; isolate plugins against crashes and verify dynamic Key-Value form/API parity on schema changes.
 3. **Secrets & Hygiene**: Never commit `.env`, MongoDB credentials, LLM API keys, uploaded user files, or hardcoded local home paths.
-4. **Documentation Hygiene**: Every tracked core doc (`docs/architecture.md`, `docs/architecture/*.md`, `docs/key-system-design.md`, `docs/plugin-system-design.md`) must declare `Status:` and `Authority:` within its first 10 lines and be indexed in [docs/README.md](docs/README.md). Keep `AGENTS.md` `<= 6,144` bytes.
+4. **Documentation Hygiene**: Every tracked active doc under `docs/**/*.md` (excluding `docs/README.md`) must declare `Status:` and `Authority:` within its first 10 lines, core architecture/design docs must be indexed in [docs/README.md](docs/README.md), and zero host-local paths may appear in tracked docs. Keep `AGENTS.md` `<= 6,144` bytes.
 
 ## Verification Commands
 

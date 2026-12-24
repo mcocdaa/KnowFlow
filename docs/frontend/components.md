@@ -7,6 +7,8 @@ description: 前端组件清单与职责说明
 
 # 前端组件
 
+> Status: active | Authority: ai-derived
+
 本文件是前端组件的唯一清单。组件均位于 [frontend/src/components/](../../frontend/src/components/)，页面组件位于 [frontend/src/pages/](../../frontend/src/pages/)，插件组件位于 [frontend/src/plugins/](../../frontend/src/plugins/)。所有组件使用函数式写法 + Ant Design 6。
 
 ## 布局组件（layout/）

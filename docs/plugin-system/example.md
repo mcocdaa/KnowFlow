@@ -1,5 +1,7 @@
 # 示例：星级评分插件
 
+> Status: active | Authority: ai-derived
+
 完整的星级评分插件实现示例。
 
 ---

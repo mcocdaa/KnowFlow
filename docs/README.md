@@ -36,3 +36,4 @@ Every tracked core architecture/design doc and key operational entry point must 
 | [rules/index.md](rules/index.md) | `active` | `ai-derived` | Before auditing repository coding, API, Docker, or Markdown formatting conventions. |
 | [quick-start.md](quick-start.md) | `active` | `ai-derived` | When setting up KnowFlow locally or verifying first-run developer onboarding steps. |
 | [summary.md](summary.md) | `active` | `ai-derived` | When seeking a high-level overview of KnowFlow's product capabilities and layout. |
+| [plugins/knowflow_openclaw/openclaw_plugin/AGENTS.md](../plugins/knowflow_openclaw/openclaw_plugin/AGENTS.md) | `active` | `ai-derived` | Before modifying OpenClaw extension tools, `content_text` recording payload, or `/api/v1/retrieval` client contracts. |

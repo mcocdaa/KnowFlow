@@ -7,6 +7,8 @@ version: "2.0"
 
 # 通用规范
 
+> Status: active | Authority: ai-derived
+
 本目录包含适用于任何软件项目的通用规范和最佳实践。
 
 ## 文件列表

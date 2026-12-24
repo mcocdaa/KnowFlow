@@ -7,6 +7,8 @@ version: "2.0"
 
 # API 规范
 
+> Status: active | Authority: ai-derived
+
 本规范适用于任何软件项目的 RESTful API 架构设计。
 
 ### 特性

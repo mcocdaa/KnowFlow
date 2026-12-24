@@ -1,5 +1,7 @@
 # API 接口文档
 
+> Status: active | Authority: ai-derived
+
 ## 基础信息
 
 - **Base URL**: `http://localhost:3000/api/v1`

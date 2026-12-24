@@ -1,7 +1,8 @@
-import { Button, Popconfirm, Rate, Space, Table, Tooltip, Typography } from 'antd';
+import { Button, Popconfirm, Rate, Space, Table, Typography } from 'antd';
 import type { TableColumnsType } from 'antd';
 import { DeleteOutlined, EditOutlined, EyeOutlined } from '@ant-design/icons';
 import FileIcon from '../common/FileIcon';
+import HoverTooltip from '../common/HoverTooltip';
 import { formatDateTime } from '../../utils/format';
 import type { KnowledgeItem } from '../../types';
 import { useI18n } from '../../i18n';
@@ -89,14 +90,14 @@ const ItemTable = ({
       render: (_value, item) => (
         <Space size={0} style={{ whiteSpace: 'nowrap' }}>
           {onOpen ? (
-            <Tooltip title={t('查看', 'View')}>
+            <HoverTooltip content={t('查看', 'View')}>
               <Button type="text" size="small" icon={<EyeOutlined />} aria-label={t('查看', 'View')} onClick={() => onOpen(item)} />
-            </Tooltip>
+            </HoverTooltip>
           ) : null}
           {onEdit ? (
-            <Tooltip title={t('编辑', 'Edit')}>
+            <HoverTooltip content={t('编辑', 'Edit')}>
               <Button type="text" size="small" icon={<EditOutlined />} aria-label={t('编辑', 'Edit')} onClick={() => onEdit(item)} />
-            </Tooltip>
+            </HoverTooltip>
           ) : null}
           <Popconfirm
             title={t('删除这条记录？', 'Delete this item?')}

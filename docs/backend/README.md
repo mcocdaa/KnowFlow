@@ -1,5 +1,7 @@
 # KnowFlow 后端文档
 
+> Status: active | Authority: ai-derived
+
 本目录包含 KnowFlow 后端的完整文档。
 
 ## 文档目录

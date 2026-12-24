@@ -7,6 +7,8 @@ version: "2.0"
 
 # 快速开始指南
 
+> Status: active | Authority: ai-derived
+
 本指南帮助你在 5 分钟内启动 KnowFlow。
 
 ## 环境要求
