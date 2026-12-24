@@ -6,11 +6,11 @@ Single entry point for binding owner decisions and active design, API, and deplo
 
 Binding decisions approved by the owner. Never override silently; surface tradeoffs and obtain explicit approval before changing any row.
 
-| Domain | Binding Decision / Anchor | Scope | Canonical Doc |
-| :--- | :--- | :--- | :--- |
-| **Independent Bucket & Read Protocol** | KnowFlow remains an independent knowledge platform with zero source or runtime coupling to external consumers or standalone `pgvector` retrieval services; external read-only retrieval uses the standard Dify External Knowledge API (`POST /api/v1/retrieval`) with default-deny scope isolation. | Retrieval & cross-repo boundary | [architecture/native-rag.md](architecture/native-rag.md#part-i-user-design) |
-| **Native Product RAG & Swappable Backends** | Full-text native chunked RAG covers item bodies and uploaded file text across both `POST /api/v1/ai/search` and `POST /api/v1/retrieval`, built on KnowFlow's native plugin (`plugins/rag_retrieval`) and dynamic Key-Value mechanisms with swappable `Embedder`, `VectorIndex`, and `Reranker` protocols. | `backend/managers/rag_manager.py`, `plugins/rag_retrieval/` | [architecture/native-rag.md](architecture/native-rag.md#part-i-user-design) |
-| **Dynamic Key-Value & Sandboxed Plugins** | Knowledge organization centers on hierarchical categories, schema-flexible dynamic Key-Value facets, and sandboxed hot-pluggable backend/frontend extensions. | Entire platform | [key-system-design.md](key-system-design.md) · [plugin-system-design.md](plugin-system-design.md) |
+| Domain | Binding Decision / Anchor | Scope | Date | Canonical Doc |
+| :--- | :--- | :--- | :--- | :--- |
+| **Independent Platform & Read Protocol** | KnowFlow remains an independent knowledge platform with zero source or runtime coupling to external consumers or standalone `pgvector` retrieval services; external read-only retrieval uses the standard Dify External Knowledge API (`POST /api/v1/retrieval`) with default-deny scope isolation. | Retrieval & cross-repo boundary | 2026-12-23 | [architecture/native-rag.md](architecture/native-rag.md#part-i-user-design) |
+| **Native Product RAG & Swappable Backends** | Full-text native chunked RAG covers item bodies and uploaded file text across both `POST /api/v1/ai/search` and `POST /api/v1/retrieval`, built on KnowFlow's native plugin (`plugins/rag_retrieval`) and dynamic Key-Value mechanisms with swappable `Embedder`, `VectorIndex`, and `Reranker` protocols. | `backend/managers/rag_manager.py`, `plugins/rag_retrieval/` | 2026-12-23 | [architecture/native-rag.md](architecture/native-rag.md#part-i-user-design) |
+| **Dynamic Key-Value & Sandboxed Plugins** | Knowledge organization centers on hierarchical categories, schema-flexible dynamic Key-Value facets, and sandboxed hot-pluggable backend/frontend extensions. | Entire platform | 2026-12-23 | [key-system-design.md](key-system-design.md) · [plugin-system-design.md](plugin-system-design.md) |
 
 ## Active Docs Routing Table
 

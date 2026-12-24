@@ -192,12 +192,12 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          release_args=(--title "$GITHUB_REF_NAME" --generate-notes --verify-tag)
+          release_args=(--title "$GITHUB_REF_NAME" --verify-tag)
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then
             release_args+=(--prerelease)
           fi
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
             gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${release_args[@]}"
           else
-            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" "${release_args[@]}"
+            gh release create "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --generate-notes "${release_args[@]}"
           fi

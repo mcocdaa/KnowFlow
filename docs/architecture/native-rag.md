@@ -17,9 +17,9 @@ description: 原生切片混合检索与外部检索接口设计
 
 *用户设计（持久锚点，`Authority: user-approved`）。*
 
-- **改动范围（独立水桶边界）**：本文档范围严格限定在 **KnowFlow 自身**（独立数据源 / 2 号水桶），不修改任何外部消费方，也不改动其他独立检索后端（如专用 PostgreSQL + pgvector 检索服务）。
+- **改动范围（独立服务边界）**：本文档范围严格限定在 **KnowFlow 自身**（独立知识平台 / 独立数据源），不修改任何外部消费方，也不改动其他独立检索后端（如专用 PostgreSQL + pgvector 检索服务）。
 - **原生产品能力**：KnowFlow 作为独立的知识管理平台，自身具备完整的原生 RAG 检索能力，覆盖知识项正文及上传文件全文切片，而非仅在调用方传入的少量元数据上做标题匹配。
-- **饮水机架构与独立解耦**：KnowFlow 作为可插拔的标准知识数据源之一，对外仅暴露通用的标准只读检索协议（Dify External Knowledge API `POST /retrieval`），与任何外部消费方或其他检索后端保持同构可替换、彼此零源码与运行态耦合。
+- **接口与实现解耦**：KnowFlow 作为可插拔的标准知识数据源之一，对外仅暴露通用的标准只读检索协议（Dify External Knowledge API `POST /retrieval`），与任何外部消费方或其他检索后端保持同构可替换、彼此零源码与运行态耦合。
 - **插件化与多样化**：KnowFlow 本身是插件化、多样化的平台——RAG 索引/向量/重排后端以及对外检索发布能力都应遵循 KnowFlow 原生的插件与动态 Key-Value 机制（通过 `plugins/` 与可插拔协议按需启用、扩展与替换），而非硬编码为单一固定形态。
 
 ---
@@ -199,5 +199,5 @@ MongoDB 新增 `rag_chunks` 集合保存切片事实源：
 基于上述用户设计，第一期采用零额外运维负担的默认实现，所有选型均封装在插件与窄协议边界内，后续可随时替换而不影响外部协议与核心 CRUD：
 
 1. **集合（`knowledge_id`）与发布范围**：按 KnowFlow 原生**分类子树**结合**动态/插件注册 Key**（如可见性与归属集合标签）映射，默认拒绝未显式发布的分类与知识项。
-2. **外部只读 Token 作用域**：仅属于 KnowFlow 自身 `POST /api/v1/retrieval` 入站接口的只读凭证，用于防止未授权调用方读取已发布知识，与 WebUI 管理写接口及其他独立水桶完全隔离；默认沿用 `backend/config/settings.py` 现有 `read_secret()`（环境变量 / Secret 文件）零明文注入，按需可扩展为网页密钥管理插件。
+2. **外部只读 Token 作用域**：仅属于 KnowFlow 自身 `POST /api/v1/retrieval` 入站接口的只读凭证，用于防止未授权调用方读取已发布知识，与 WebUI 管理写接口及其他独立知识服务完全隔离；默认沿用 `backend/config/settings.py` 现有 `read_secret()`（环境变量 / Secret 文件）零明文注入，按需可扩展为网页密钥管理插件。
 3. **向量索引起步形态**：默认复用已有 `fastembed`（`BAAI/bge-small-zh-v1.5`）+ MongoDB `rag_chunks` 持久化 + 进程内 NumPy `VectorIndex`（零新增运维组件，兼容 Docker Compose 与 Electron 桌面端）；通过 `Embedder` / `VectorIndex` / `Reranker` 协议保持随时可插拔替换为外部向量库或云端模型服务。
