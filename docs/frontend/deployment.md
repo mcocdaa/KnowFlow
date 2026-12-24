@@ -7,6 +7,8 @@ description: 前端开发构建测试与部署
 
 # 前端部署
 
+> Status: active | Authority: ai-derived
+
 ## 环境要求
 
 - Node.js 22.12+

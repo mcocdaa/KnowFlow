@@ -178,3 +178,26 @@ body {
 .knowflow-markdown-body code {
   font-family: Consolas, 'Fira Code', monospace;
 }
+
+.knowflow-tooltip-trigger {
+  display: inline-flex;
+  align-items: center;
+  max-width: 100%;
+}
+
+.knowflow-popover-tooltip {
+  position: fixed;
+  margin: 0;
+  inset: auto;
+  padding: 5px 9px;
+  border: 1px solid rgba(15, 23, 42, 0.14);
+  border-radius: 6px;
+  background: #0f172a;
+  color: #f8fafc;
+  font-size: 12px;
+  line-height: 1.35;
+  white-space: nowrap;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(15, 23, 42, 0.2);
+  z-index: 2000;
+}

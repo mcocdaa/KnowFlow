@@ -1,5 +1,7 @@
 # KnowFlow 项目总结
 
+> Status: active | Authority: ai-derived
+
 ## 项目概述
 
 **KnowFlow** 是一个知识管理系统，旨在帮助用户高效管理、检索和组织各类知识资源。系统采用前后端分离架构，支持文件导入、动态属性管理、插件扩展和 AI 语义检索等功能。

@@ -7,6 +7,8 @@ version: "2.0"
 
 # 文档规范
 
+> Status: active | Authority: ai-derived
+
 本规范适用于任何软件项目的文档编写。
 
 ## 目录结构

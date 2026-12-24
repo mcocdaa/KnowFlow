@@ -1,5 +1,7 @@
 # Key 存储结构
 
+> Status: active | Authority: ai-derived
+
 Key 定义存储在 MongoDB 的 `keys` 集合中。
 
 ---

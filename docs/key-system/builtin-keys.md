@@ -1,5 +1,7 @@
 # 内置 Key
 
+> Status: active | Authority: ai-derived
+
 系统初始化时自动创建的预定义 Key。
 
 ---

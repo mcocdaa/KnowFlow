@@ -7,6 +7,8 @@ version: "2.0"
 
 # Docker 部署规范
 
+> Status: active | Authority: ai-derived
+
 本规范适用于任何软件项目的 Docker 容器化部署。
 
 ## 1. 项目结构规范

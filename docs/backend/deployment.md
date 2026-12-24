@@ -1,5 +1,7 @@
 # 部署与测试文档
 
+> Status: active | Authority: ai-derived
+
 ## 环境要求
 
 - **Python**: 3.11+

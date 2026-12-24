@@ -11,7 +11,6 @@ import {
   Space,
   Spin,
   Tag,
-  Tooltip,
   Typography,
   theme,
 } from 'antd';
@@ -28,6 +27,7 @@ import Editor from '@monaco-editor/react';
 import DOMPurify from 'dompurify';
 import { marked } from 'marked';
 import FileIcon from '../common/FileIcon';
+import HoverTooltip from '../common/HoverTooltip';
 import type { CategoryDefinition, KeyDefinition, KnowledgeItem } from '../../types';
 import { detectPreviewType, getFileExtension, getFileUrl } from '../../utils/fileUrl';
 import { formatDateTime } from '../../utils';
@@ -320,13 +320,25 @@ export const LivePreviewPanel: React.FC<LivePreviewPanelProps> = ({
         </div>
         <Space size={2} style={{ flexShrink: 0 }}>
           {onEdit && (
-            <Tooltip title={t('编辑知识项', 'Edit Item')}>
-              <Button type="text" size="small" icon={<EditOutlined />} onClick={() => onEdit(item)} />
-            </Tooltip>
+            <HoverTooltip content={t('编辑知识项', 'Edit Item')}>
+              <Button
+                type="text"
+                size="small"
+                aria-label={t('编辑知识项', 'Edit Item')}
+                icon={<EditOutlined />}
+                onClick={() => onEdit(item)}
+              />
+            </HoverTooltip>
           )}
-          <Tooltip title={t('关闭预览', 'Close Preview')}>
-            <Button type="text" size="small" icon={<CloseOutlined />} onClick={onClose} />
-          </Tooltip>
+          <HoverTooltip content={t('关闭预览', 'Close Preview')}>
+            <Button
+              type="text"
+              size="small"
+              aria-label={t('关闭预览', 'Close Preview')}
+              icon={<CloseOutlined />}
+              onClick={onClose}
+            />
+          </HoverTooltip>
         </Space>
       </Flex>
 

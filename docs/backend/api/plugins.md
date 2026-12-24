@@ -1,5 +1,7 @@
 # 插件系统接口
 
+> Status: active | Authority: ai-derived
+
 ---
 
 > 响应统一包裹在 envelope 中（`{"code": 0, "message": "ok", "data": ...}`），错误时 `code` 为对应 HTTP 状态码；以下示例仅展示 `data` 部分。

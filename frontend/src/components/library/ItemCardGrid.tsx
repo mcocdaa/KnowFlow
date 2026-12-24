@@ -1,5 +1,5 @@
 import React from 'react';
-import { Card, Empty, Flex, Pagination, Popconfirm, Rate, Space, Tag, Tooltip, Typography, theme } from 'antd';
+import { Card, Empty, Flex, Pagination, Popconfirm, Rate, Space, Tag, Typography, theme } from 'antd';
 import {
   CalendarOutlined,
   DeleteOutlined,
@@ -9,6 +9,7 @@ import {
   TagOutlined,
 } from '@ant-design/icons';
 import FileIcon from '../common/FileIcon';
+import HoverTooltip from '../common/HoverTooltip';
 import type { CategoryDefinition, KnowledgeItem } from '../../types';
 import { formatDateTime } from '../../utils';
 import { useI18n } from '../../i18n';
@@ -122,9 +123,9 @@ export const ItemCardGrid: React.FC<ItemCardGridProps> = ({
                   >
                     {item.name ? t(item.name) : t('未命名', 'Untitled')}
                   </div>
-                  <Tooltip title={t('按住拖拽至分类归档', 'Drag to file into a category')}>
+                  <HoverTooltip content={t('按住拖拽至分类归档', 'Drag to file into a category')}>
                     <HolderOutlined style={{ color: token.colorTextQuaternary, cursor: 'grab', flexShrink: 0 }} />
-                  </Tooltip>
+                  </HoverTooltip>
                 </Flex>
 
                 {/* Category + Rating + Tags */}
@@ -159,16 +160,16 @@ export const ItemCardGrid: React.FC<ItemCardGridProps> = ({
                     {item.createdAt ? formatDateTime(item.createdAt) : '-'}
                   </span>
                   <Space size={4} onClick={(e) => e.stopPropagation()}>
-                    <Tooltip title={t('查看详情与预览', 'View details & preview')}>
+                    <HoverTooltip content={t('查看详情与预览', 'View details & preview')}>
                       <Typography.Link onClick={() => onOpen(item)} style={{ padding: '2px 4px' }} aria-label={t('查看', 'View')}>
                         <EyeOutlined />
                       </Typography.Link>
-                    </Tooltip>
-                    <Tooltip title={t('编辑', 'Edit')}>
+                    </HoverTooltip>
+                    <HoverTooltip content={t('编辑', 'Edit')}>
                       <Typography.Link onClick={() => onEdit(item)} style={{ padding: '2px 4px' }} aria-label={t('编辑', 'Edit')}>
                         <EditOutlined />
                       </Typography.Link>
-                    </Tooltip>
+                    </HoverTooltip>
                     <Popconfirm
                       title={t('确定删除此记录吗？', 'Delete this item?')}
                       description={t('仅删除记录，不会删除已上传的文件。', 'Only deletes the record, not the uploaded file.')}

@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { Badge, Button, Card, Empty, Flex, Tooltip, Tree, Typography, theme } from 'antd';
+import { Badge, Button, Card, Empty, Flex, Tree, Typography, theme } from 'antd';
 import type { TreeDataNode, TreeProps } from 'antd';
 import {
   FolderFilled,
@@ -10,6 +10,7 @@ import {
 } from '@ant-design/icons';
 import type { CategoryDefinition } from '../../types';
 import CategoryFormModal from '../categories/CategoryFormModal';
+import HoverTooltip from '../common/HoverTooltip';
 import { collectDescendants } from '../../utils/categoryTree';
 import { useI18n } from '../../i18n';
 
@@ -167,7 +168,7 @@ export const CategorySidebarTree: React.FC<CategorySidebarTreeProps> = ({
         <Typography.Text strong style={{ fontSize: 14, display: 'flex', alignItems: 'center', gap: 6 }}>
           <FolderOpenOutlined style={{ color: token.colorPrimary }} /> {t('分类目录', 'Categories')}
         </Typography.Text>
-        <Tooltip title={t('新建分类', 'New Category')}>
+        <HoverTooltip content={t('新建分类', 'New Category')}>
           <Button
             type="text"
             size="small"
@@ -175,7 +176,7 @@ export const CategorySidebarTree: React.FC<CategorySidebarTreeProps> = ({
             onClick={() => setModalOpen(true)}
             aria-label={t('新建分类', 'New Category')}
           />
-        </Tooltip>
+        </HoverTooltip>
       </Flex>
 
       {/* Root "全部知识" node */}

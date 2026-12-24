@@ -1,5 +1,7 @@
 # 前端动态表单
 
+> Status: active | Authority: ai-derived
+
 前端根据 Key 定义动态生成表单控件。
 
 ---

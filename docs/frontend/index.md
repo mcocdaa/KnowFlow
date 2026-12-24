@@ -7,6 +7,8 @@ description: KnowFlow 前端文档索引
 
 # 前端文档
 
+> Status: active | Authority: ai-derived
+
 本目录包含 KnowFlow 前端的架构、组件与部署文档。前端位于 [frontend/](../../frontend/)，是基于 React 19 + TypeScript + Vite 的多页应用，使用 Redux Toolkit 管理状态、Ant Design 6 构建界面。
 
 ## 文件列表
